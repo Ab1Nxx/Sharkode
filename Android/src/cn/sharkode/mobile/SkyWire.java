@@ -1,0 +1,124 @@
+package cn.sharkode.mobile;
+
+import android.content.Context;
+import android.media.*;
+import android.os.SystemClock;
+import android.util.Base64;
+import java.io.IOException;
+import java.security.*;
+import java.util.*;
+import org.json.JSONObject;
+
+/** Shared with Mac SkyReceiver. Bytes never leave the paired direct channel. */
+final class SkyWire {
+    static final int BEGIN=1, GRANTED=2, STOP=3, AUDIO=8, HEARD=9, PREPARE=10, READY=11, EXIT=12, IDENTIFY=13;
+    static byte[] random(int size){byte[] b=new byte[size];new SecureRandom().nextBytes(b);return b;}
+    static synchronized byte[] identity(Context ctx,String device)throws Exception{
+        String slot="sky.phone.v1."+UUID.fromString(device).toString();
+        JSONObject item=Session.read(ctx,slot);
+        if(item!=null){
+            byte[] key=Base64.decode(item.getString("key"),Base64.NO_WRAP);
+            if(key.length!=32)throw new IOException("识别码无效");
+            return key;
+        }
+        byte[] key=random(32);
+        Session.save(ctx,slot,new JSONObject().put("key",Base64.encodeToString(key,Base64.NO_WRAP)));
+        return key;
+    }
+    static String label(byte[] key)throws Exception{
+        byte[] hash=MessageDigest.getInstance("SHA-256").digest(key);
+        return String.format(Locale.ROOT,"%02X%02X%02X%02X",hash[0],hash[1],hash[2],hash[3]);
+    }
+    static byte[] packet(int kind,byte[] id){
+        byte[] data=new byte[1+id.length];data[0]=(byte)kind;
+        System.arraycopy(id,0,data,1,id.length);return data;
+    }
+    static int reply(byte[] msg,byte[] id){
+        if(msg==null||msg.length!=17)return 0;
+        for(int i=0;i<16;i++)if(msg[i+1]!=id[i])return 0;
+        return msg[0]&255;
+    }
+    interface Source extends AutoCloseable {
+        int read(byte[] target,int offset,int length)throws Exception;
+        void close();
+    }
+    static final class Microphone implements Source {
+        private final AudioRecord audio;
+        Microphone()throws IOException{
+            int channel=AudioFormat.CHANNEL_IN_MONO,format=AudioFormat.ENCODING_PCM_16BIT;
+            int size=AudioRecord.getMinBufferSize(16000,channel,format);
+            if(size<=0)throw new IOException("麦克风不可用");
+            audio=new AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION,16000,channel,format,Math.max(6400,size*2));
+            try{
+                audio.startRecording();
+                if(audio.getRecordingState()!=AudioRecord.RECORDSTATE_RECORDING)throw new IOException("麦克风启动失败");
+            }catch(IOException|RuntimeException e){audio.release();throw e;}
+        }
+        public int read(byte[] target,int offset,int length){return audio.read(target,offset,length,AudioRecord.READ_NON_BLOCKING);}
+        public void close(){audio.release();}
+    }
+    interface Listener {
+        boolean current();
+        void status(String text,boolean active,float level);
+        void denied(int code);
+    }
+    static String guide(int code){
+        switch(code){
+            case 4:return "这台手机尚未获得传音授权。";
+            case 5:return "请检查 Mac 虚拟声卡和扬声器。";
+            case 6:return "请先在 Mac 的 ChatGPT 中启用 Skydive。";
+            default:return "请检查实时音频组件、48 kHz 格式及扬声器。";
+        }
+    }
+    // Mic reads are nonblocking so a lost receipt or release can cancel even on a silent device.
+    static void stream(peer.Link link,byte[] id,Listener listener,Source mic)throws Exception{
+        byte[] pcm=Arrays.copyOf(packet(AUDIO,id),657);
+        // Keep at most the last 80 ms while the Mac routes the input. Read the
+        // microphone continuously, but never send PCM without the matching grant.
+        byte[] pending=new byte[3200];
+        int used=0,tick=0;
+        boolean granted=false,heard=false;
+        long deadline=SystemClock.elapsedRealtime()+2000,next=0;
+        try{
+            if(!listener.current())return;
+            link.sendMic(packet(BEGIN,id));
+            listener.status("等待 Mac 确认",false,0);
+            while(listener.current()){
+                if(!link.micReady())throw new IOException("传音直连已断开");
+                int code=reply(link.readMic(4),id);
+                if(!listener.current())return;
+                long now=SystemClock.elapsedRealtime();
+                if(code==GRANTED||code==HEARD){
+                    if(!granted)listener.status("传音已连接",false,0);
+                    granted=true;deadline=now+850;
+                    if(code==HEARD&&!heard){heard=true;listener.status("正在传音",true,0);}
+                }else if(code>=4&&code<=7){listener.denied(code);return;}
+                if(now>deadline)throw new IOException(heard?"传音中断，Mac 已收到部分语音，请核对结果":granted?"未收到音频回执，请先核对结果":"Mac 未响应传音请求");
+                int n=mic.read(pending,used,640);
+                if(n<0)throw new IOException("读取麦克风失败");
+                used+=n;
+                if(used>2560){
+                    System.arraycopy(pending,used-2560,pending,0,2560);
+                    used=2560;
+                }
+                if(!granted||now<next||used<640)continue;
+                System.arraycopy(pending,0,pcm,17,640);
+                used-=640;
+                System.arraycopy(pending,640,pending,0,used);
+                if(!listener.current())return;
+                try{link.sendMic(pcm);next=now+14;}
+                catch(Exception busy){if(!link.micReady())throw busy;next=now+20;continue;}
+                if(heard&&++tick%3==0){
+                    int peak=0;
+                    for(int i=17;i<657;i+=2)peak=Math.max(peak,Math.abs((pcm[i]&255)|(pcm[i+1]<<8)));
+                    listener.status("正在传音",true,Math.min(1,peak/10000f));
+                }
+            }
+        }finally{
+            for(int i=0;i<3&&link.micReady();i++){
+                try{link.sendMic(packet(STOP,id));break;}
+                catch(Exception busy){SystemClock.sleep(15);}
+            }
+        }
+    }
+}

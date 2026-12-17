@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="robots" content="noindex" />
+    <title>管理登录 · Sharkode</title>
+    <link rel="icon" href="/media/fin.png" />
+    <script src="/console-kit/appearance.js"></script>
+    <link rel="stylesheet" href="/admin-style.css?v=204" />
+  </head>
+  <body class="entry">
+    <header>
+      <a class="brand" href="/" aria-label="返回官网"><img class="console-fin" src="/media/fin.png?v=204" alt=""><img src="/media/wordmark.png" alt="Sharkode" /></a
+      ><select id="appearance" aria-label="界面外观"><option value="light">浅色模式</option><option value="dark">深色模式</option><option value="system">跟随系统</option></select><a href="/">返回官网</a>
+    </header>
+    <main>
+      <form id="login">
+        <img class="entry-mark" alt="" src="/media/fin.png" />
+        <h1>登录团队工作台</h1>
+        <label
+          >团队账号<input
+            name="Username"
+            autocomplete="username"
+            required
+            maxlength="80"
+            autocapitalize="none"
+            spellcheck="false" /></label
+        ><label
+          >密码<input
+            name="Password"
+            type="password"
+            autocomplete="current-password"
+            required
+            maxlength="256" /></label
+        ><output role="status"></output><button class="primary">登录</button>
+      </form>
+    </main>
+    <script>
+      const form = document.querySelector("form");
+      form.onsubmit = async (event) => {
+        event.preventDefault();
+        const button = form.querySelector("button"),
+          note = form.querySelector("output");
+        button.disabled = true;
+        note.textContent = "正在验证…";
+        try {
+          const r = await fetch("session", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Sharkode-Admin": "1" },
+            body: JSON.stringify(Object.fromEntries(new FormData(form))),
+          });
+          if (!r.ok) throw Error((await r.text()).trim() || "登录失败，请重试");
+          location.reload();
+        } catch (error) {
+          note.textContent = error.message;
+          button.disabled = false;
+        }
+      };
+    </script>
+  </body>
+</html>

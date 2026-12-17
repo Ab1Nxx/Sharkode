@@ -1,0 +1,210 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"><style>html,body{margin:0;height:100%;overflow:hidden;background:#f8f7f3}canvas{display:block;width:100vw;height:100vh;pointer-events:none}</style></head><body><canvas aria-hidden="true"></canvas><script>
+(()=>{const fishOnly=window.sharkodeFishOnly===true || location.hash==="#fish-only";
+const transparentWater=fishOnly || window.sharkodeNativeGrid===true;
+if(transparentWater){document.documentElement.style.background='transparent';document.body.style.background='transparent'}
+var ht=Math.PI*2,P=(a,t,n)=>a<t?t:a>n?n:a,G=(a,t)=>a+Math.random()*(t-a),Wt=(a,t)=>Math.floor(G(a,t+1));function Z(a,t,n){let e=P((n-a)/(t-a),0,1);return e*e*(3-2*e)}function xt(a,t){let n=(t-a)%ht;return n>Math.PI&&(n-=ht),n<-Math.PI&&(n+=ht),n}function et(a,t,n){let e=Math.imul(a|0,374761393)^Math.imul(t|0,668265263)^Math.imul(n|0,1442695041);return e=Math.imul(e^e>>>13,1274126177),e^=e>>>16,(e>>>0)/4294967296}var Bt=1/260,Vt=1/310,Kt=1/190,Jt=3400;function Qt(a,t,n,e){let i=a*Bt+n*.07,o=t*Vt-n*.05,r=(a+t)*Kt+n*.11;return e.x=(-Vt*Math.sin(i)*Math.sin(o)+.5*Kt*Math.cos(r))*Jt,e.y=(-Bt*Math.cos(i)*Math.cos(o)-.5*Kt*Math.cos(r))*Jt,e}var st=[{name:"sardine",cruise:36,maxSpeed:64,minSpeed:18,weight:3,schoolSize:[18,28],spacing:[1.8,1.1],align:1.6,cohesion:1.6,jitter:40,mill:70,verticalDrag:.5},{name:"anchovy",cruise:46,maxSpeed:78,minSpeed:22,weight:3,schoolSize:[20,32],spacing:[1.5,1],align:3.2,cohesion:.45,jitter:30,mill:0,verticalDrag:1.4},{name:"silverside",cruise:40,maxSpeed:70,minSpeed:20,weight:3,schoolSize:[12,20],spacing:[2,1.1],align:2.4,cohesion:1.1,jitter:35,mill:0,verticalDrag:1.6},{name:"mackerel",cruise:32,maxSpeed:60,minSpeed:16,weight:2,schoolSize:[5,9],spacing:[2.6,1.3],align:2,cohesion:.9,jitter:25,mill:0,verticalDrag:2},{name:"goby",cruise:26,maxSpeed:56,minSpeed:10,weight:1,schoolSize:[8,12],spacing:[1.4,1.1],align:.35,cohesion:1.4,jitter:110,mill:0,verticalDrag:.3}],ge=st.reduce((a,t)=>a+t.weight,0);function zt(){let a=Math.random()*ge;for(let t=0;t<st.length;t++)if(a-=st[t].weight,a<=0)return t;return 0}var U=20,ye=[{kind:"classic",size:1},{kind:"classic",size:.7},{kind:"classic",size:.84},{kind:"classic",size:.77}],Zt=420,Me=1.4,ke=1,wt=1100,ve=-.6,St=class{constructor(t=ye,n,e=!0,i=!1){this.sharkSpecs=t;this.fishCount=n;this.clearCentre=e;this.contain=i}sharkSpecs;fishCount;clearCentre;contain;width=0;height=0;time=0;fish=[];sharks=[];events=[];pointer={x:0,y:0,active:!1};perception=60;sepX=[];sepY=[];foreignSep=40;bucketCols=0;bucketRows=0;bucketHead=new Int32Array(0);bucketCount=new Uint16Array(0);bucketNext=new Int32Array(0);lastSpawn=0;tmp={x:0,y:0};insetFor(t){return t*.3}fitInFrame(t,n){let e=1/0,i=-1/0,o=1/0,r=-1/0;for(let s=0;s<U;s++){let p=t[s*2],h=t[s*2+1];p<e&&(e=p),p>i&&(i=p),h<o&&(o=h),h>r&&(r=h)}let c=e<n?n-e:i>this.width-n?this.width-n-i:0,f=o<n?n-o:r>this.height-n?this.height-n-r:0;if(!(c===0&&f===0))for(let s=0;s<U;s++)t[s*2]+=c,t[s*2+1]+=f}resize(t,n,e,i){let o=this.width,r=this.height,c=o===0;if(this.width=t,this.height=n,this.sepX=st.map(h=>h.spacing[0]*e),this.sepY=st.map(h=>h.spacing[1]*i),this.perception=Math.max(i*3,e*5.5),this.foreignSep=e*3,c){this.seed();return}let f=Math.min(t,n),s=Math.min(o,r),p=Math.min(f*.44,430)/Math.min(s*.44,430);for(let h of this.sharks){let d=h.nodes[0],m=h.nodes[1],g=d*t/o,k=m*n/r;for(let u=0;u<h.nodes.length;u+=2)h.nodes[u]=g+(h.nodes[u]-d)*p,h.nodes[u+1]=k+(h.nodes[u+1]-m)*p;h.length*=p,h.orbitRadius*=f/s,this.contain&&this.fitInFrame(h.nodes,this.insetFor(h.length))}for(let h of this.fish)h.x=P(h.x,0,t),h.y=P(h.y,0,n)}seed(){let{width:t,height:n}=this,e=Math.min(t,n),i=Math.min(e*.44,430),o=this.sharkSpecs.length;this.sharks=[];for(let c=0;c<o;c++){let{kind:f,size:s}=this.sharkSpecs[c],p=i*s,h=this.insetFor(p),d=this.contain?Math.max(e*.1,Math.min(e*G(.28,.4),n/2-h-p*.1,(t/2-h)/(t/e*.9))):e*G(.28,.4),m=c/o*ht+G(-.4,.4),g=c%2===0?1:-1,k=t/2+Math.cos(m)*d*(t/e)*.9,u=n/2+Math.sin(m)*d,T=m+g*Math.PI/2,R=new Float32Array(U*2),K=p/(U-1);for(let l=0;l<U;l++)R[l*2]=k-Math.cos(T)*K*l,R[l*2+1]=u-Math.sin(T)*K*l;this.contain&&this.fitInFrame(R,h),this.sharks.push({id:c+1,kind:f,length:p,nodes:R,heading:T,speed:30,phase:G(0,ht),turn:0,hunger:G(.25,.75),wander:0,orbitDir:g,orbitRadius:d,target:null,retargetAt:0,depth:P(s,0,1)})}this.sharks.sort((c,f)=>c.length-f.length);let r=this.fishCount??P(Math.round(t*n/4400),85,340);for(this.fish=[];this.fish.length<r;){let c=zt(),f=st[c],s=Math.min(Wt(f.schoolSize[0],f.schoolSize[1]),r-this.fish.length),p=Math.random()<.5?1:-1,h=G(t*.06,t*.94),d=G(n*.08,n*.92),m=(Math.random()<.5?0:Math.PI)+G(-.5,.5);for(let g=0;g<s;g++)this.fish.push({x:h+G(-1,1)*this.sepX[c]*Math.sqrt(s),y:d+G(-1,1)*this.sepY[c]*Math.sqrt(s)*.6,vx:Math.cos(m)*f.cruise,vy:Math.sin(m)*f.cruise,species:c,alarm:0,alive:!0,respawnAt:0,phase:G(0,ht),turn:0,depth:G(.55,1),millDir:p})}this.bucketNext=new Int32Array(this.fish.length)}splash(t,n){this.events.push({kind:"splash",x:t,y:n});let e=240;for(let i of this.fish){if(!i.alive)continue;let o=i.x-t,r=i.y-n,c=Math.hypot(o,r);if(c>e||c<.001)continue;let f=(1-c/e)*260;i.vx+=o/c*f,i.vy+=r/c*f,i.alarm=1}}step(t){this.time+=t,this.rebuildHash(),this.stepFish(t),this.stepSharks(t),this.respawn()}rebuildHash(){let t=this.perception,n=2;this.bucketCols=Math.ceil(this.width/t)+n*2,this.bucketRows=Math.ceil(this.height/t)+n*2;let e=this.bucketCols*this.bucketRows;this.bucketHead.length!==e&&(this.bucketHead=new Int32Array(e),this.bucketCount=new Uint16Array(e)),this.bucketHead.fill(-1),this.bucketCount.fill(0),this.bucketNext.length!==this.fish.length&&(this.bucketNext=new Int32Array(this.fish.length));for(let i=0;i<this.fish.length;i++){let o=this.fish[i];if(!o.alive)continue;let r=this.bucketOf(o.x,o.y);this.bucketNext[i]=this.bucketHead[r],this.bucketHead[r]=i,this.bucketCount[r]++}}bucketOf(t,n){let e=this.perception,i=P(Math.floor(t/e)+2,0,this.bucketCols-1);return P(Math.floor(n/e)+2,0,this.bucketRows-1)*this.bucketCols+i}stepFish(t){let{fish:n,sharks:e,pointer:i,width:o,height:r,time:c}=this,f=this.perception,s=f*f,p=this.foreignSep,h=this.perception,d=this.bucketCols,m=this.bucketRows,g=this.bucketHead,k=this.bucketNext,u=this.tmp,T=Math.exp(-t*.7),R=Math.min(1,t*6);for(let K=0;K<n.length;K++){let l=n[K];if(!l.alive)continue;let F=st[l.species],H=1+1.8*l.alarm,X=this.sepX[l.species]*H,w=this.sepY[l.species]*H,C=Math.hypot(l.vx,l.vy)||1,z=l.vx/C,x=l.vy/C,v=0,y=0,I=0,E=0,M=0,D=0,S=0,A=0,b=0,W=0,O=P(Math.floor(l.x/h)+2,0,d-1),B=P(Math.floor(l.y/h)+2,0,m-1);for(let Y=Math.max(0,B-1);Y<=Math.min(m-1,B+1);Y++)for(let L=Math.max(0,O-1);L<=Math.min(d-1,O+1);L++){let N=g[Y*d+L];for(;N!==-1;){if(N!==K){let q=n[N],V=q.x-l.x,Q=q.y-l.y,nt=V*V+Q*Q;if(nt<s&&nt>1e-6){let ft=Math.sqrt(nt);if((V*z+Q*x)/ft>ve){let bt=V/X,ut=Q/w,gt=bt*bt+ut*ut;if(gt<1){let rt=Math.sqrt(gt)||.001,ot=(1-rt)/rt;I-=bt*ot,E-=ut*ot}if(q.species===l.species)M+=q.vx,D+=q.vy,S+=V,A+=Q,b++;else if(ft<p){let rt=(1-ft/p)/ft*.6;I-=V*rt,E-=Q*rt}q.alarm>W&&(W=q.alarm)}}}N=k[N]}}if(v+=I*Zt,y+=E*Zt,b>0){let Y=Me*F.align,L=ke*F.cohesion*(1-.8*l.alarm);if(v+=(M/b-l.vx)*Y+S/b*L,y+=(D/b-l.vy)*Y+A/b*L,F.mill>0){let N=Math.hypot(S,A)||1;v+=-A/N*l.millDir*F.mill*(1-l.alarm),y+=S/N*l.millDir*F.mill*(1-l.alarm)}}let _=0;for(let Y of e){let L=Y.length*.6+60,N=1/0,q=0,V=0;for(let ot=0;ot<=12;ot+=3){let $t=Y.nodes[ot*2],jt=Y.nodes[ot*2+1],Xt=(l.x-$t)**2+(l.y-jt)**2;Xt<N&&(N=Xt,q=$t,V=jt)}let Q=Math.sqrt(N);if(Q>=L||Q<.001)continue;let nt=1-Q/L;nt*=nt;let ft=(l.x-q)/Q,bt=(l.y-V)/Q,ut=Math.cos(Y.heading),gt=Math.sin(Y.heading),rt=ut*(l.y-Y.nodes[1])-gt*(l.x-Y.nodes[0])>=0?1:-1;v+=(ft*.7-gt*rt*.9)*wt*nt,y+=(bt*.7+ut*rt*.9)*wt*nt,_=Math.max(_,Math.sqrt(nt))}if(i.active){let L=l.x-i.x,N=l.y-i.y,q=Math.hypot(L,N);if(q<130&&q>.001){let V=(1-q/130)**2;v+=L/q*wt*V,y+=N/q*wt*V,_=Math.max(_,Math.sqrt(V)*.8)}}let $=Math.max(l.alarm*T,_),J=W*.86;J>$&&($+=(J-$)*R),l.alarm=$;let tt=36;l.x<tt?v+=(tt-l.x)*7:l.x>o-tt&&(v-=(l.x-(o-tt))*7),l.y<tt?y+=(tt-l.y)*7:l.y>r-tt&&(y-=(l.y-(r-tt))*7),Qt(l.x,l.y,c,u),v+=u.x*.5+(Math.random()-.5)*F.jitter,y+=u.y*.5+(Math.random()-.5)*F.jitter,y-=l.vy*F.verticalDrag*(1-.7*l.alarm);let at=F.cruise*(1+1.3*l.alarm);v+=(at-C)*z*1.6,y+=(at-C)*x*1.6;let dt=Math.atan2(l.vy,l.vx);l.vx+=v*t,l.vy+=y*t;let lt=F.maxSpeed*(1+1.8*l.alarm),j=Math.hypot(l.vx,l.vy);j>lt?(l.vx*=lt/j,l.vy*=lt/j):j<F.minSpeed&&j>.001&&(l.vx*=F.minSpeed/j,l.vy*=F.minSpeed/j),l.turn+=(xt(dt,Math.atan2(l.vy,l.vx))/t-l.turn)*Math.min(1,t*8),l.phase+=t*(7+Math.hypot(l.vx,l.vy)*.12),l.x=P(l.x+l.vx*t,-60,o+60),l.y=P(l.y+l.vy*t,-60,r+60)}}stepSharks(t){let{sharks:n,width:e,height:i,time:o}=this,r=Math.min(e,i),c=e/2,f=i/2;for(let s of n){let p=s.length,h=s.nodes,d=h[0],m=h[1];s.hunger=Math.min(1,s.hunger+t*.03);let g=Math.cos(s.heading),k=Math.sin(s.heading);s.wander=P(s.wander+(Math.random()-.5)*t*3.2,-1.1,1.1),g+=Math.cos(s.heading+s.wander)*.45,k+=Math.sin(s.heading+s.wander)*.45,o>=s.retargetAt&&(s.target=this.findPrey(s),s.retargetAt=o+.45);let u=s.target,T=!1,R=0;if(u&&u.alive&&s.hunger>.3){let M=u.x+u.vx*.35-d,D=u.y+u.vy*.35-m,S=Math.hypot(M,D)||1,A=1.4+2.6*s.hunger;g+=M/S*A,k+=D/S*A,T=!0,R=P(1-S/(p*.9),0,1)}else{let M=(d-c)/(e/r),D=m-f,S=Math.hypot(M,D)||1,A=s.orbitRadius*(1+.15*Math.sin(o*.05+s.id)),b=P((A-S)/A,-1,1);g+=(-D/S*s.orbitDir+M/S*b*.9)*.55,k+=(M/S*s.orbitDir+D/S*b*.9)*.55}for(let M of n)if(M!==s)for(let D=0;D<U;D+=4){let S=d-M.nodes[D*2],A=m-M.nodes[D*2+1],b=Math.hypot(S,A),W=(p+M.length)*.45;if(b<W&&b>.001){let O=(1-b/W)*3;g+=S/b*O,k+=A/b*O}}let K=(d-c)/(e*.3),l=(m-f)/(i*.16),F=K*K+l*l;if(this.clearCentre&&F<1){let M=Math.sqrt(F)||.001,D=(1-M)*(T?1:2.5);g+=K/M*D,k+=l/M*D}let H=this.insetFor(p);if(this.contain){let M=p*.65,D=d,S=d,A=m,b=m;for(let _=1;_<U;_++){let $=h[_*2],J=h[_*2+1];$<D?D=$:$>S&&(S=$),J<A?A=J:J>b&&(b=J)}let W=0,O=0;D-H<M&&(W+=1-(D-H)/M),e-H-S<M&&(W-=1-(e-H-S)/M),A-H<M&&(O+=1-(A-H)/M),i-H-b<M&&(O-=1-(i-H-b)/M);let B=Math.hypot(W,O);if(B>.001){let _=Math.sqrt(Math.min(1,B))*8;g+=W/B*_,k+=O/B*_}}else{let M=Math.max(-d,d-e,-m,m-i);if(M>-p*.05){let D=P((M+p*.05)/(p*.35),0,1)*3.5,S=c-d,A=f-m,b=Math.hypot(S,A)||1;g+=S/b*D,k+=A/b*D}}let X=Math.atan2(k,g),C=Math.min(T?1.7+R:.8,s.speed/(p*.22))*t,z=P(xt(s.heading,X),-C,C);s.heading+=z,s.turn+=(z/t-s.turn)*Math.min(1,t*3);let x=30+p*.04,v=T?x*(1.45+R*1.5):x;s.speed+=(v-s.speed)*Math.min(1,t*1.1),s.phase+=t*(2+s.speed/24),h[0]+=Math.cos(s.heading)*s.speed*t,h[1]+=Math.sin(s.heading)*s.speed*t,this.contain&&(h[0]=P(h[0],H,e-H),h[1]=P(h[1],H,i-H));let y=p/(U-1),I=.16,E=s.heading+Math.PI;for(let M=1;M<U;M++){let D=h[(M-1)*2],S=h[(M-1)*2+1],A=Math.atan2(h[M*2+1]-S,h[M*2]-D);A=E+P(xt(E,A),-I,I),h[M*2]=D+Math.cos(A)*y,h[M*2+1]=S+Math.sin(A)*y,E=A}if(this.contain&&this.fitInFrame(h,H),s.hunger>.15){let M=p*.05+8,D=h[0],S=h[1];for(let A of this.fish)A.alive&&(A.x-D)**2+(A.y-S)**2<M*M&&(A.alive=!1,A.respawnAt=o+G(3,8),s.hunger=Math.max(0,s.hunger-.16),this.events.push({kind:"eat",x:A.x,y:A.y}))}}}findPrey(t){let n=t.length*.9+160,e=t.nodes[0],i=t.nodes[1],o=Math.cos(t.heading),r=Math.sin(t.heading),c=this.contain?this.insetFor(t.length):0,f=null,s=1/0,p=1/0;for(let h of this.fish){if(!h.alive||c&&(h.x<c||h.x>this.width-c||h.y<c||h.y>this.height-c))continue;let d=h.x-e,m=h.y-i,g=Math.hypot(d,m);if(g>n||g<.001)continue;let k=(d*o+m*r)/g;if(k<.2)continue;let u=this.bucketCount[this.bucketOf(h.x,h.y)],T=g*(1+(1-k)*.8)*(1+u*.07);T<s&&(s=T,f=h),h===t.target&&(p=T)}return t.target&&p<s*1.3?t.target:f}respawn(){let{time:t,width:n,height:e}=this,i=[];for(let m of this.fish)!m.alive&&m.respawnAt<=t&&i.push(m);if(i.length===0||i.length<6&&t-this.lastSpawn<9)return;this.lastSpawn=t;let o=Wt(0,3),r=G(.15,.85),c=o===0?-20:o===1?n+20:r*n,f=o===2?-20:o===3?e+20:r*e,s=Math.atan2(e/2-f,n/2-c)+G(-.5,.5),p=zt(),h=st[p],d=Math.random()<.5?1:-1;for(let m of i.slice(0,h.schoolSize[1]))m.alive=!0,m.species=p,m.alarm=0,m.turn=0,m.millDir=d,m.x=c+G(-1,1)*this.perception,m.y=f+G(-1,1)*this.perception,m.vx=Math.cos(s)*h.cruise*1.4,m.vy=Math.sin(s)*h.cruise*1.4}};var it=6,At=[.28,.42,.58,.74,.9],Pt=[[48,52,235],[52,205,60],[228,50,44],[190,212,255],[110,230,255]],xe=[1,1,1,1,1],Ft=Pt.length-1,we=["#e0892c","#e03a32","#b44ae0","#33c8cc","#3cb54a","#3150e8","#d9c14a"],te=[247,246,243],ee=[35,35,35],ne={dark:{bg:"#000",grid:"rgba(255,255,255,0.055)",fish:[230,238,255],wake:[110,230,255],wakeAlpha:1,heatHot:[255,120,60],heatCool:[220,40,40],glyphLit:"#0e0f13",glyphShadow:"#1b1d24",eye:"#9aa0ad",fleck:"#ffffff",spot:"#f2f6ff",mouth:"#c9d2e6",accents:we,tone:(a,t,n,e)=>`rgb(${Math.min(255,Math.round(a*t))},${Math.min(255,Math.round(a*n))},${Math.min(255,Math.round(a*e+4))})`,line:"rgba(235,230,219,0.75)"},light:{bg:"#f7f6f3",grid:"rgba(35,35,35,0.025)",fish:[35,35,35],wake:[35,35,35],wakeAlpha:.45,heatHot:[35,35,35],heatCool:[35,35,35],glyphLit:"#232323",glyphShadow:"#161616",eye:"#f7f6f3",fleck:"#f7f6f3",spot:"#f7f6f3",mouth:"#f7f6f3",accents:[],tone:(a,t,n,e)=>{let i=P(a/255,0,1),o=(r,c)=>Math.max(0,Math.min(te[r],Math.round((ee[r]+(te[r]-ee[r])*i)*(1+(c-1)*.64))));return`rgb(${o(0,t)},${o(1,n)},${o(2,e)})`},line:"rgba(35,35,35,0.75)"}},se=":;t%SX8#@",ie="%;tS:",re="@8%",Se=":;",Ae=".',`",ae=1,oe=2,yt=3,he=4,It=5,Dt=6,ce="#%@",Ht=7,_t=8,Ot=9,le="oo\xB0",fe="\xB7\xB0\xB7",Lt=[.25,.3,.75,.3,.25,.72,.75,.72];function qt(a){if(a<.13)return .09*Math.pow(Math.sin(a/.13*Math.PI/2),.95);if(a<.3)return .09+.016*Z(.13,.3,a);if(a<.84)return .019+.087*Math.pow(1-(a-.3)/.54,1.25);let t=(a-.84)/.16;return .019*(1-t)+.012*Math.sin(t*Math.PI)}var Mt=[[0,.074],[.025,.1],[.06,.115],[.12,.125],[.22,.128],[.35,.118],[.5,.096],[.62,.074],[.74,.05],[.82,.032],[.88,.024],[1,.012]];function Fe(a){for(let t=1;t<Mt.length;t++){let[n,e]=Mt[t];if(a>n)continue;let[i,o]=Mt[t-1];return o+(e-o)*Z(i,n,a)}return Mt[Mt.length-1][1]}function Ie(a,t,n){if(t<0||t>n.tipR)return!1;let e=t/n.tipR,i=n.lead+(n.tipS-n.lead)*e,o=n.trail+(n.tipS-n.trail)*e*e;return a>=i&&a<=o}var ct={classic:{halfWidth:qt,pectoral:[.15,.43,.55,.26],falcate:!0,pelvic:[.57,.65,.69,.085],caudal:.085,dorsal:[.33,.47],secondDorsal:[.71,.76],eye:[.1,.14],gills:[.19,.29],tint:[.92,.97,1.05]},hammerhead:{halfWidth:a=>a<.06?.045:a<.3?.045+.061*Z(.06,.3,a):qt(a)*.92,head:{span:.17,sweep:.035,depth:.09,notch:0},pectoral:[.17,.4,.5,.22],falcate:!0,pelvic:[.56,.63,.67,.075],caudal:.11,dorsal:[.28,.44],secondDorsal:[.7,.74],eye:null,gills:[.16,.26],tint:[.8,.9,1.16]},tiger:{halfWidth:a=>{if(a<.13)return .1*Math.pow(Math.sin(a/.13*Math.PI/2),.45);if(a<.3)return .1+.014*Z(.13,.3,a);if(a<.84)return .019+.095*Math.pow(1-(a-.3)/.54,1.2);let t=(a-.84)/.16;return .019*(1-t)+.012*Math.sin(t*Math.PI)},pectoral:[.15,.42,.53,.25],falcate:!0,pelvic:[.57,.65,.69,.085],caudal:.095,dorsal:[.33,.46],secondDorsal:[.71,.75],eye:[.08,.12],gills:[.19,.28],tint:[1.02,.95,.84]},zebra:{halfWidth:a=>{if(a<.1)return .075*Math.pow(Math.sin(a/.1*Math.PI/2),.7);if(a<.28)return .075+.025*Z(.1,.28,a);if(a<.55)return .022+.078*Math.pow(1-(a-.28)/.27,1.1);let t=(a-.55)/.45;return .022*(1-t*t)+.012*Math.sin(t*Math.PI)},pectoral:[.12,.3,.36,.19],falcate:!1,pelvic:[.42,.48,.51,.065],caudal:0,dorsal:[.36,.44],secondDorsal:[.49,.53],eye:[.06,.09],gills:[.13,.2],tint:[1.08,.97,.74]},greathammer:{halfWidth:a=>a<.05?.04:a<.3?.04+.07*Z(.05,.3,a):qt(a)*.95,head:{span:.21,sweep:.006,depth:.085,notch:.014},pectoral:[.16,.38,.49,.24],falcate:!0,pelvic:[.55,.62,.67,.085],caudal:.13,dorsal:[.24,.45],secondDorsal:[.68,.74],eye:null,gills:[.15,.25],tint:[.86,.93,1.02]},mako:{halfWidth:a=>{if(a<.17)return .088*Math.pow(Math.sin(a/.17*Math.PI/2),1.5);if(a<.32)return .088+.012*Z(.17,.32,a);if(a<.86)return .014+.086*Math.pow(1-(a-.32)/.54,1.45);let t=(a-.86)/.14;return .014*(1-t)+.01*Math.sin(t*Math.PI)},pectoral:[.18,.4,.5,.21],falcate:!0,pelvic:[.58,.64,.68,.06],caudal:.13,dorsal:[.34,.45],secondDorsal:[.76,.79],eye:[.11,.15],gills:[.2,.3],tint:[.78,.9,1.2]},thresher:{halfWidth:a=>{if(a<.08)return .07*Math.pow(Math.sin(a/.08*Math.PI/2),.75);if(a<.2)return .07+.02*Z(.08,.2,a);if(a<.48)return .012+.078*Math.pow(1-(a-.2)/.28,1.3);let t=(a-.48)/.52;return .012*(1-t)+.006*Math.sin(t*Math.PI*.9)+.002},pectoral:[.12,.27,.36,.2],falcate:!0,pelvic:[.37,.41,.44,.045],caudal:0,dorsal:[.24,.32],secondDorsal:[.45,.47],eye:[.05,.1],gills:[.11,.18],tint:[1,.9,1.08]},nurse:{halfWidth:a=>{if(a<.08)return .085*Math.pow(Math.sin(a/.08*Math.PI/2),.4);if(a<.3)return .085+.02*Z(.08,.3,a);if(a<.72)return .022+.083*Math.pow(1-(a-.3)/.42,1.1);let t=(a-.72)/.28;return .022*(1-t*t)+.014*Math.sin(t*Math.PI)},pectoral:[.16,.34,.4,.17],falcate:!1,pelvic:[.45,.52,.55,.075],caudal:0,dorsal:[.5,.58],secondDorsal:[.63,.69],eye:[.05,.075],gills:[.14,.22],tint:[1.1,.96,.76]},whale:{halfWidth:Fe,flatHead:!0,mouth:.024,pectoral:[.17,.36,.52,.3],falcate:!1,pelvic:[.6,.68,.74,.07],caudal:0,lobes:{upper:{tipS:.99,tipR:.27,lead:.85,trail:.965},lower:{tipS:.985,tipR:.17,lead:.865,trail:.96}},dorsal:[.47,.57],dorsalAcross:.16,secondDorsal:[.74,.77],eye:[.035,.062],eyeAcross:.8,gills:[.11,.2],ridges:!0,spots:!0,tint:[.8,.92,1.12]}},ue=Object.keys(ct);function Tt(a,t,n,e,i,o,r,c){let f=(a-i)*(e-o)-(n-i)*(t-o),s=(a-r)*(o-c)-(i-r)*(t-c),p=(a-n)*(c-e)-(r-n)*(t-e),h=f<0||s<0||p<0,d=f>0||s>0||p>0;return!(h&&d)}function De(a,t,n,e,i,o,r="rgba(255,255,255,0.055)"){a.setTransform(1,0,0,1,0,0),a.strokeStyle=r,a.lineWidth=1,a.beginPath();for(let c=0;c<=Math.ceil(t/e);c++){let f=Math.round(c*e*o)+.5;a.moveTo(f,0),a.lineTo(f,n*o)}for(let c=0;c<=Math.ceil(n/i);c++){let f=Math.round(c*i*o)+.5;a.moveTo(0,f),a.lineTo(t*o,f)}a.stroke()}var Et=class{constructor(t){this.canvas=t;let n=t.getContext("2d",{alpha:transparentWater});if(!n)throw new Error("2D canvas unavailable");this.ctx=n,this.bg=document.createElement("canvas"),this.setTheme("dark")}canvas;ctx;bg;dpr=1;width=0;height=0;cw=12;ch=18;cols=0;rows=0;fontFamily="ui-monospace, Menlo, monospace";palette=ne.dark;stage="full";sharkOpacity=1;life=null;lifeOpacity=1;dotKind=new Uint8Array(0);dotPhase=new Float32Array(0);dotFreq=new Float32Array(0);energy=new Float32Array(0);energyTmp=new Float32Array(0);heat=new Float32Array(0);bucketOf=new Uint8Array(0);bucketOrder=new Int32Array(0);bucketCounts=new Int32Array(Pt.length*it+1);dotStyles=[];sharkFlag=new Uint8Array(0);sharkShade=new Float32Array(0);sharkKey=new Uint32Array(0);sharkDepth=new Float32Array(0);sharkKind=new Uint8Array(0);sharkShadow=new Uint8Array(0);spine=new Float32Array(U*2);arc=new Float32Array(U);arcTotal=1;shape=ct.classic;sharkId=0;finTipLeft=0;finTipRight=0;hitFlag=0;hitShade=0;hitS=0;hitV=0;hitDist=0;fishStamp=new Uint32Array(0);frameId=0;fishBuckets=At.map(()=>[]);fishStyles=[];setTheme(t){let n=this.palette=ne[t];this.dotStyles=[];for(let r=0;r<Pt.length;r++){let[c,f,s]=r===Ft?n.wake:Pt[r],p=r===Ft?n.wakeAlpha:xe[r];for(let h=0;h<it;h++){let d=p*(h+1)/it;this.dotStyles.push(`rgba(${c},${f},${s},${d.toFixed(3)})`)}}let[e,i,o]=n.fish;this.fishStyles=At.map(r=>`rgba(${e},${i},${o},${r})`),this.cols>0&&this.paintBackground()}get cellWidth(){return this.cw}get cellHeight(){return this.ch}setFontFamily(t){t&&(this.fontFamily=t)}resize(t,n,e){let i=this.cols,o=this.rows;this.width=t,this.height=n,this.dpr=e,this.cw=P(Math.min(t/195,n/60),2.5,8),this.ch=Math.round(this.cw*1.45),this.cols=Math.ceil(t/this.cw),this.rows=Math.ceil(n/this.ch),this.canvas.width=Math.round(t*e),this.canvas.height=Math.round(n*e),this.bg.width=this.canvas.width,this.bg.height=this.canvas.height;let r=this.cols*this.rows;(this.cols!==i||this.rows!==o)&&(this.dotKind=new Uint8Array(r),this.dotPhase=new Float32Array(r),this.dotFreq=new Float32Array(r),this.energy=new Float32Array(r),this.energyTmp=new Float32Array(r),this.heat=new Float32Array(r),this.bucketOf=new Uint8Array(r),this.bucketOrder=new Int32Array(r),this.sharkFlag=new Uint8Array(r),this.sharkShade=new Float32Array(r),this.sharkKey=new Uint32Array(r),this.sharkDepth=new Float32Array(r),this.sharkKind=new Uint8Array(r),this.sharkShadow=new Uint8Array(r),this.fishStamp=new Uint32Array(r)),this.life&&(this.cols!==i||this.rows!==o)&&this.life.resize(this.cols,this.rows);for(let c=0;c<r;c++){let f=c%this.cols,s=c/this.cols|0;this.dotKind[c]=0,this.dotPhase[c]=et(f,s,23)*Math.PI*2,this.dotFreq[c]=.3+et(f,s,37)*1.1}this.paintBackground()}paintBackground(){if(transparentWater)return;let t=this.bg.getContext("2d");if(!t)return;let{width:n,height:e,dpr:i,cw:o,ch:r}=this;t.setTransform(i,0,0,i,0,0),t.fillStyle=this.palette.bg,t.fillRect(0,0,n,e),De(t,n,e,o,r,i,this.palette.grid)}render(t,n){let{ctx:e,dpr:i,cols:o,ch:r}=this;if(o===0)return;let c=t.time;this.consumeEvents(t),this.stage==="spine"||this.sharkOpacity<=0?(this.sharkFlag.fill(0),this.sharkShadow.fill(0)):this.rasterizeSharks(t.sharks,c),!lowCost&&(this.depositWake(t),this.diffuse(n)),this.life?.step(n,this.sharkOpacity>.5?this.sharkFlag:null,this.energy),e.setTransform(1,0,0,1,0,0),(transparentWater?e.clearRect(0,0,this.canvas.width,this.canvas.height):e.drawImage(this.bg,0,0)),e.setTransform(i,0,0,i,0,0),!lowCost&&(this.markFish(t),this.drawDots(c)),e.font=`600 ${Math.round(r*.74)}px ${this.fontFamily}`,e.textAlign="center",e.textBaseline="middle",this.drawLife(),!lowCost&&(this.drawHeat(),this.drawFish()),this.sharkOpacity>0&&(e.globalAlpha=this.sharkOpacity,this.stage==="spine"?this.drawSpines(t):(mobile||lowCost)?drawCachedSchool(this,c):this.drawSharks(c),e.globalAlpha=1)}drawLife(){let{ctx:t,life:n,cols:e,cw:i,ch:o,palette:r}=this;if(!n||this.lifeOpacity<=0)return;let{cells:c,age:f}=n;t.globalAlpha=this.lifeOpacity;for(let s=0;s<c.length;s++){if(!c[s])continue;let p=f[s],h=p<2?228:228-128*Math.min(1,(p-2)/36);t.fillStyle=r.tone(h,1,1,1),t.fillRect(s%e*i+1,(s/e|0)*o+1,i-1,o-1)}t.globalAlpha=1}cellIndex(t,n){let e=Math.floor(t/this.cw),i=Math.floor(n/this.ch);return e<0||i<0||e>=this.cols||i>=this.rows?-1:i*this.cols+e}stamp(t,n,e,i,o){let r=Math.floor(n/this.cw),c=Math.floor(e/this.ch);for(let f=c-i;f<=c+i;f++)for(let s=r-i;s<=r+i;s++){if(s<0||f<0||s>=this.cols||f>=this.rows)continue;let p=Math.hypot(s-r,(f-c)*1.4);if(p>i+.5)continue;let h=f*this.cols+s;t[h]=Math.min(1.6,t[h]+o*(1-p/(i+1)))}}consumeEvents(t){for(let n of t.events)n.kind==="eat"?(this.stamp(this.heat,n.x,n.y,2,1),this.stamp(this.energy,n.x,n.y,3,.9)):this.stamp(this.energy,n.x,n.y,6,1.4);t.events.length=0}depositWake(t){let{energy:n}=this;for(let e of t.fish){if(!e.alive)continue;let i=this.cellIndex(e.x,e.y);i>=0&&(n[i]=Math.min(1.6,n[i]+.012+e.alarm*.03))}for(let e of t.sharks)for(let i=U-6;i<U;i++){let o=this.cellIndex(e.nodes[i*2],e.nodes[i*2+1]);o>=0&&(n[o]=Math.min(1.6,n[o]+.05+e.speed*.0012))}t.pointer.active&&this.stamp(n,t.pointer.x,t.pointer.y,1,.08)}diffuse(t){let{cols:n,rows:e,energy:i,energyTmp:o,heat:r}=this,c=Math.exp(-t*1.5);for(let s=0;s<e;s++)for(let p=0;p<n;p++){let h=s*n+p,d=p>0?i[h-1]:i[h],m=p<n-1?i[h+1]:i[h],g=s>0?i[h-n]:i[h],k=s<e-1?i[h+n]:i[h];o[h]=(i[h]*4+d+m+g+k)*.125*c}this.energy=o,this.energyTmp=i;let f=Math.exp(-t*2.2);for(let s=0;s<r.length;s++)r[s]*=f}// Cache each spine segment once per fish instead of normalizing it for every sample.
+prepareSegments(){
+  const a=this.segments??=new Float64Array((U-1)*6),p=this.spine;
+  for(let i=0;i<U-1;i++){
+    const k=i*6,x=p[i*2],y=p[i*2+1],dx=p[i*2+2]-x,dy=p[i*2+3]-y;
+    a[k]=x;a[k+1]=y;a[k+2]=dx;a[k+3]=dy;
+    a[k+4]=dx*dx+dy*dy||1;a[k+5]=Math.sqrt(a[k+4]);
+  }
+  this.tileX=this.tileY=-1;
+  this.tileMargin=Math.hypot(1.5*this.cw,.44*this.ch)+1e-6;
+}
+// Every sample in a tile lies within radius R of its center. By the triangle
+// inequality a segment farther than best+2R cannot win anywhere in the tile.
+selectTile(x,y){
+  if(x===this.tileX && y===this.tileY)return;
+  this.tileX=x;this.tileY=y;
+  const cx=(x+1)*this.cw,cy=(y+.5)*this.ch;
+  const a=this.segments,d=this.distances??=new Float64Array(U-1);
+  const indices=this.candidates??=new Uint8Array(U-1);
+  let best=Infinity;
+  for(let i=0;i<U-1;i++){
+    const k=i*6,dx=cx-a[k],dy=cy-a[k+1],vx=a[k+2],vy=a[k+3];
+    const t=P((dx*vx+dy*vy)/a[k+4],0,1);
+    const v=(dx-vx*t)**2+(dy-vy*t)**2;
+    d[i]=v;if(v<best)best=v;
+  }
+  const cutoff=(Math.sqrt(best)+this.tileMargin)**2;
+  let count=0;
+  for(let i=0;i<U-1;i++)if(d[i]<=cutoff)indices[count++]=i*6;
+  this.candidateCount=count;
+}
+sampleShark(t,n,e,coverageOnly=false){
+  const a=this.segments,indices=this.candidates;
+  let c=Infinity,k0=0,projection=0;
+  for(let i=0;i<this.candidateCount;i++){
+    const j=indices[i],x=a[j],y=a[j+1],dx=a[j+2],dy=a[j+3];
+    const u=((t-x)*dx+(n-y)*dy)/a[j+4],v=P(u,0,1);
+    const dist=(t-(x+dx*v))**2+(n-(y+dy*v))**2;
+    if(dist<c){c=dist;k0=j;projection=u}
+  }
+  const I0=a[k0+2],E0=a[k0+3],len=a[k0+5];
+  const f=(this.arc[k0/6]+P(projection,0,1)*len)/this.arcTotal;
+  const s=I0*(n-a[k0+1])-E0*(t-a[k0])>=0?1:-1,p=-E0/len*s,h=I0/len*s,d=k0===0&&projection<0;
+let m=Math.sqrt(c),g=f,k=g*e,u=this.shape,T=u.halfWidth(g)*e;if(this.hitDist=m,this.hitS=g,this.hitV=m*s,u.flatHead&&d)return!1;let R=this.shape.head;if(R&&k<e*(R.sweep+R.depth+R.notch)){let x=e*R.span,v=m/x,y=e*R.sweep*v*v+e*R.notch*Math.max(0,1-v/.14),I=e*R.depth*(1-.2*v*v*v*v);if(v<=1&&k>=y&&k<=y+I)return this.hitFlag=v>.84?It:ae,this.hitShade=v>.84?0:.62-.2*v+(k<y+e*.012?.1:0),!0}if(m<=T){if(coverageOnly)return true;let x=m/(T||1),v=(p*-.6+h*-.8)*x,y=.58-x*x*.42+v*.26,I=ae,E=u.spots?this.spotted(g,m*s,e):0;return u.mouth&&g<u.mouth&&x<.86?(I=Ot,y=0):g>u.dorsal[0]&&g<u.dorsal[1]&&x<(u.dorsalAcross??.3)?(I=he,y=1):g>u.secondDorsal[0]&&g<u.secondDorsal[1]&&x<.4?y=Math.max(y,.82):u.eye&&g>u.eye[0]&&g<u.eye[1]&&x>(u.eyeAcross??.6)?(I=It,y=0):g>u.gills[0]&&g<u.gills[1]&&x>.58?Math.floor((g-u.gills[0])/(u.gills[1]-u.gills[0])*5)%2===0&&(y*=.45):E?I=E:!u.flatHead&&g<.05?y=Math.max(y,.7):u===ct.zebra&&g>.08&&g<.55&&(x<.1||Math.abs(x-.6)<.08)?y=Math.max(y,.8):u.ridges&&g>.2&&g<.8&&(x<.09||Math.abs(x-.5)<.07)?y=Math.min(1,y+.14):this.marked(g,m*s,e,x)&&(I=Dt),this.hitFlag=I,this.hitShade=y,!0}let K=s>0?this.finTipRight:this.finTipLeft,[l,F,H]=u.pectoral;if(Tt(k,m,e*l,0,e*F,0,e*H,K)&&!(u.falcate&&Tt(k,m,e*F,0,e*(F+(H-F)*.33),K*.55,e*H,K)))return this.hitFlag=u.spots?this.spotted(g,m*s,e)||yt:this.marked(g,m*s,e,0)?Dt:yt,this.hitShade=.38+.22*(1-P(m/K,0,1)),!0;let[X,w,C,z]=u.pelvic;if(Tt(k,m,e*X,0,e*w,0,e*C,e*z)||u.caudal>0&&Tt(k,m,e*.86,0,e*.95,0,e,e*u.caudal))return this.hitFlag=yt,this.hitShade=.36,!0;if(u.lobes){let x=s>0?u.lobes.upper:u.lobes.lower;if(Ie(g,m/e,x))return this.hitFlag=yt,this.hitShade=.3+.2*(1-m/(e*x.tipR)),!0}return!1}spotted(t,n,e){if(t<.03||t>.84)return 0;let i=t<.2,o=this.cw*(i?1.5:1.9),r=this.ch*(i?1.15:1.45),c=t*e/o,f=n/r,s=Math.floor(c),p=Math.floor(f);if(et(s,p,29)<.14)return 0;let h=(c-s-.25-.5*et(s,p,5))*o,d=(f-p-.25-.5*et(s,p,17))*r,m=i?3.2:4.1;return h*h+d*d>=m*m?0:i?_t:Ht}marked(t,n,e,i){if(this.shape===ct.tiger){if(t<.2||t>.9||i>.85)return!1;let o=.35*Math.sin(n/e*25+t*5);return Math.sin(t*Math.PI*2*9+o)>.65-.5*Z(.2,.42,t)+.4*Z(.8,.9,t)}if(this.shape===ct.zebra){if(t<.07)return!1;let o=t*e/(e*.06),r=n/(e*.045),c=Math.floor(o),f=Math.floor(r),s=et(c,f,this.sharkId)*.5+.25,p=et(c,f,this.sharkId+11)*.5+.25;return(o-c-s)**2+(r-f-p)**2<.08}return!1}rasterizeSharks(t,n){let{sharkFlag:e,sharkShade:i,sharkKey:o,sharkDepth:r,sharkKind:c,sharkShadow:f,spine:s,arc:p,cw:h,ch:d,cols:m,rows:g}=this;e.fill(0),f.fill(0);for(let k of t){let u=k.length,T=U,R=k.nodes,K=P(k.speed/60,.4,1.4);this.shape=ct[k.kind],this.sharkId=k.id;let l=ue.indexOf(k.kind);for(let b=0;b<T;b++){let W=b/(T-1),O=Math.max(0,b-1),B=Math.min(T-1,b+1),_=R[O*2]-R[B*2],$=R[O*2+1]-R[B*2+1],J=Math.hypot(_,$)||1;_/=J,$/=J;let at=u*.05*(.1+.9*Math.pow(W,1.8))*K*Math.sin(k.phase-W*5.2);s[b*2]=R[b*2]-$*at,s[b*2+1]=R[b*2+1]+_*at}p[0]=0;for(let b=1;b<T;b++)p[b]=p[b-1]+Math.hypot(s[b*2]-s[(b-1)*2],s[b*2+1]-s[(b-1)*2+1]);this.arcTotal=p[T-1]||1;let F=P(k.turn*.45,-.35,.35),H=1+.06*Math.sin(k.phase*.5),X=this.shape.pectoral[3];this.finTipRight=u*X*H*(1-F),this.finTipLeft=u*X*H*(1+F);let w=1/0,C=1/0,z=-1/0,x=-1/0;for(let b=0;b<T;b++)w=Math.min(w,s[b*2]),z=Math.max(z,s[b*2]),C=Math.min(C,s[b*2+1]),x=Math.max(x,s[b*2+1]);let v=u*.36,y=Math.max(0,Math.floor((w-v)/h)),I=Math.min(m-1,Math.floor((z+v)/h)),E=Math.max(0,Math.floor((C-v)/d)),M=Math.min(g-1,Math.floor((x+v)/d));if(y>I||E>M)continue;this.prepareSegments();let D=v+Math.hypot(h,d),S=Math.round(u*.035/h)+1,A=Math.round(u*.02/d)+1;for(let b=E;b<=M;b++)for(let W=y;W<=I;W++){this.selectTile(W&~1,b);let O=W*h,B=b*d,_=this.sampleShark(O+h/2,B+d/2,u);if(!_&&(lowCost||this.hitDist>D))continue;let $=this.hitFlag,J=this.hitShade,tt=this.hitS,at=this.hitV,dt=lowCost?5:_?1:0;if(!lowCost)for(let L=0;L<Lt.length;L+=2)this.sampleShark(O+Lt[L]*h,B+Lt[L+1]*d,u,true)&&dt++;if(dt===0)continue;let lt=dt/5,j=b*m+W,Y=et(Math.round(tt*52),Math.round(at/(h*.9)),k.id)*4294967295>>>0;if(o[j]=Y,r[j]=k.depth,c[j]=l,_&&lt>=.6){e[j]=$;let L=(et(W,b,Math.floor(n*6))-.5)*.06;i[j]=P(J+L,0,1);let N=W+S,q=b+A;N<m&&q<g&&(f[q*m+N]=1)}else e[j]=oe,i[j]=lt}}}drawSharks(t){let{ctx:n,cols:e,rows:i,cw:o,ch:r,sharkFlag:c,sharkShade:f,sharkKey:s,sharkDepth:p,sharkKind:h,palette:d,stage:m}=this,g=e*i;for(let k=0;k<g;k++){let u=c[k];if(!u)continue;let T=k%e,R=k/e|0,K=T*o,l=R*r,F=s[k],H=f[k],X=.7+.3*p[k],[w,C,z]=ct[ue[h[k]]].tint,x=Math.floor(t*2.4+F%997/97),v=et(F,x,7);if(u===oe){let M=H>=.5?Se:Ae,D=(45+H*48)*X;n.fillStyle=m==="full"&&d.accents.length&&v<.07?d.accents[F%d.accents.length]:d.tone(D,w,C,z);let S=n.globalAlpha;n.globalAlpha=S*(.38+H*.22),n.fillText(M[(F>>>8)%M.length],K+o/2,l+r/2+1),n.globalAlpha=S;continue}let y,I;if(u===he)y=226,I=re[(F>>>8)%re.length];else if(u===It)y=12,I="o";else if(u===Dt)y=24+H*22,I=ce[(F>>>8)%ce.length];else if(u===Ht||u===_t)y=40+H*130,I=u===Ht?le[(F>>>8)%le.length]:fe[(F>>>8)%fe.length];else if(u===Ot)y=72,I="=";else if(u===yt)y=40+H*120,I=ie[(F>>>8)%ie.length];else{y=46+H*160;let M=(F>>>4)%3-1;I=se[P(Math.floor((1-H)*8.99)+M,0,se.length-1)]}if(m==="silhouette"&&(y=150),y*=X,n.fillStyle=d.tone(y,w,C,z),n.fillRect(K+1,l+1,o-1,r-1),m!=="full")continue;let E;u===It?E=d.eye:u===Dt?E=d.tone(70,w,C,z):u===Ht||u===_t?E=d.spot:u===Ot?E=d.mouth:d.accents.length&&v<.09?E=d.accents[F%d.accents.length]:v<.13?E=d.fleck:E=H>.55?d.glyphLit:d.glyphShadow,n.fillStyle=E,n.fillText(I,K+o/2,l+r/2+1)}}drawSpines(t){let{ctx:n,palette:e}=this;n.strokeStyle=e.line,n.fillStyle=e.line,n.lineWidth=1;for(let i of t.sharks){let o=i.nodes;n.beginPath(),n.moveTo(o[0],o[1]);for(let r=1;r<U;r++)n.lineTo(o[r*2],o[r*2+1]);n.stroke();for(let r=0;r<U;r++)n.fillText(r===0?"o":"+",o[r*2],o[r*2+1])}}markFish(t){let{fishStamp:n,fishBuckets:e,sharkFlag:i}=this,o=++this.frameId;for(let r of e)r.length=0;for(let r=0;r<2;r++)for(let c of t.fish){if(!c.alive||(c.depth>.78?0:1)!==r)continue;let f=this.cellIndex(c.x,c.y);if(f<0||n[f]===o||i[f])continue;n[f]=o;let s=P(Math.abs(c.turn)/3.5,0,1),p=.3+.4*(c.depth-.55)/.45+.3*Math.max(s,c.alarm);e[P(Math.floor(p*At.length),0,At.length-1)].push(f)}}drawFish(){let{ctx:t,cw:n,ch:e,cols:i,fishBuckets:o}=this;for(let r=0;r<o.length;r++){let c=o[r];if(c.length){t.fillStyle=this.fishStyles[r];for(let f of c)t.fillText("-",f%i*n+n/2,(f/i|0)*e+e/2+1)}}}drawHeat(){let{ctx:t,heat:n,cols:e,cw:i,ch:o,palette:r}=this;for(let c=0;c<n.length;c++){let f=n[c];if(f<.08)continue;let s=c%e,p=c/e|0,[h,d,m]=f>.5?r.heatHot:r.heatCool;t.fillStyle=`rgba(${h},${d},${m},${(f>.5?f:f*1.6).toFixed(2)})`,t.fillText(f>.6?"*":"\xB7",s*i+i/2,p*o+o/2+1)}}drawDots(t){let{ctx:n,cols:e,rows:i,cw:o,ch:r,dotKind:c,dotPhase:f,dotFreq:s,energy:p,sharkFlag:h,sharkShadow:d,fishStamp:m,frameId:g}=this,{bucketOf:k,bucketOrder:u,bucketCounts:T}=this,R=e*i,K=T.length-1;T.fill(0);for(let w=0;w<R;w++){let C=p[w],z=c[w];if(h[w]||m[w]===g||z===0&&C<.45){k[w]=K;continue}let x;if(C>.45){let v=P(Math.floor((C-.45)*5),0,it-1);x=Ft*it+v}else{let v=w%e,y=w/e|0,I=.5+.5*Math.sin(t*s[w]+f[w]),E=.85+.15*Math.sin(v*.11+t*.35)*Math.sin(y*.17-t*.27),M=P((.55+.45*I)*E+C*2,0,1);d[w]&&(M*=.2),x=(z-1)*it+P(Math.floor(M*it),0,it-1)}k[w]=x,T[x]++}let l=new Int32Array(T.length);for(let w=1;w<T.length;w++)l[w]=l[w-1]+T[w-1];let F=l.slice();for(let w=0;w<R;w++){let C=k[w];C!==K&&(u[F[C]++]=w)}let H=Math.max(2,Math.round(o*.19)),X=H+1;for(let w=0;w<K;w++){let C=T[w];if(!C)continue;n.fillStyle=this.dotStyles[w];let z=w>=Ft*it?X:H,x=l[w];for(let v=x;v<x+C;v++){let y=u[v],I=y%e,E=y/e|0;n.fillRect(Math.round(I*o+o*.66-z/2),Math.round(E*r+r*.64-z/2),z,z)}}}};var He=document.querySelector("canvas"),pt=new Et(He);pt.setTheme("light");pt.setFontFamily("Menlo, monospace");var Nt=new St([{kind:"greathammer",size:1.08},{kind:"mako",size:.8},{kind:"tiger",size:.73},{kind:"thresher",size:.54}],0,!1,!0),Gt=0,pe=!1,me,Ut=!0,Yt=!0,mt=0,kt,de=matchMedia("(prefers-reduced-motion: reduce)");// Extract glyphs from the same rasterized sharks that are visible on screen.
+// All coordinates below use the renderer's logical pixel space.
+let noticeWanted="", school=null, mix=0, stamp=0;
+function layoutNotice(label) {
+  const w=pt.width,h=pt.height;
+  if (!label || !w || !h) return null;
+  const sources=[];
+  const capture=Object.create(pt);
+  capture.ctx={globalAlpha:1,fillRect(){},fillText(g,x,y){sources.push({g,x,y})}};
+  capture.drawSharks(Nt.time);
+  if(!sources.length)return null;
+  const mask=document.createElement("canvas");
+  mask.width=w;mask.height=h;
+  const brush=mask.getContext("2d",{willReadFrequently:true});
+  let size=Math.min(56,h*.28,w*.115),lines;
+  do {
+    brush.font="650 "+size+"px -apple-system, sans-serif";
+    lines=[""];
+    for(const ch of Array.from(label)) {
+      const j=lines.length-1,next=lines[j]+ch;
+      if(lines[j] && brush.measureText(next).width>w*.84) lines.push(ch);
+      else lines[j]=next;
+    }
+    if(lines.length<=2 || size<18) break;
+    size-=3;
+  } while(true);
+  brush.fillStyle="#111";brush.textAlign="center";brush.textBaseline="middle";
+  lines.forEach((l,i)=>brush.fillText(l,w*.5,h*.47+(i-(lines.length-1)/2)*size*1.28));
+  const pixels=brush.getImageData(0,0,w,h).data, dots=[];
+  const step=Math.max(2,Math.round(size/16));
+  for(let y=1;y<h;y+=step)for(let x=1;x<w;x+=step)
+    if(pixels[(y*w+x)*4+3]>76)dots.push({x,y});
+  if(!dots.length)return null;
+  dots.sort((a,b)=>a.x-b.x||a.y-b.y);sources.sort((a,b)=>a.x-b.x||a.y-b.y);
+  const count=Math.min(2000,Math.max(sources.length,dots.length)), particles=[];
+  for(let i=0;i<count;i++){
+    const s=sources[Math.floor(i*sources.length/count)],d=dots[Math.floor(i*dots.length/count)];
+    particles.push([s.x,s.y,d.x,d.y,s.g,Math.sin(i*7.13)]);
+  }
+  return {label,particles,step,w,h};
+}
+function morphNotice(now){
+  if(!fishOnly)return;
+  const wanted=Ut && Yt && !de.matches ? noticeWanted : "";
+  if(school && (school.w!==pt.width || school.h!==pt.height)) {school=null;mix=0}
+  if(!school && wanted)school=layoutNotice(wanted);
+  if(!school){stamp=now;return}
+  const forward=school.label===wanted,dt=Math.min(55,Math.max(0,now-stamp));stamp=now;
+  mix=Math.max(0,Math.min(1,mix+(forward?1:-1)*dt/(forward?680:490)));
+  if(!mix && !forward){school=null;return}
+  const u=mix*mix*(3-2*mix),bend=Math.sin(u*Math.PI),ctx=pt.ctx;
+  ctx.save();ctx.setTransform(pt.dpr,0,0,pt.dpr,0,0);
+  ctx.globalCompositeOperation="destination-out";ctx.globalAlpha=Math.min(1,u*3);ctx.fillRect(0,0,pt.width,pt.height);
+  ctx.globalCompositeOperation="source-over";ctx.globalAlpha=Math.min(1,u*4);
+  ctx.font="bold "+Math.max(3,school.step*1.58)+"px Menlo, monospace";
+  ctx.textAlign="center";ctx.textBaseline="middle";ctx.fillStyle="#353940";
+  for(const [x,y,tx,ty,g,k] of school.particles){
+    ctx.fillText(g,x+(tx-x)*u+k*10*bend,y+(ty-y)*u-(11+k*11)*bend);
+  }
+  ctx.restore();
+}
+// Optional mobile rendering budget. Keep simulation, fish geometry and grid coordinates intact.
+// Downshift only the raster buffer and secondary trails, never restart the school.
+const mobile=window.sharkodeMobile===true;
+// The iOS home scene retains the full five-point silhouette, wake and display resolution.
+const home=mobile&&!fishOnly;
+const adaptive=!home&&(location.search==="?adaptive" || mobile);
+// Start Android in cached mode so cold-start text shaping cannot stall the first swim.
+let slow=0, lowCost=adaptive, pixelBudget=mobile?640000:440000;
+// Cache the tiny type used for the school. Canvas text shaping is expensive in WebView.
+// Keep the same positions, glyphs, palette and animation as the full renderer.
+let glyphBank;
+function drawCachedSchool(renderer,time){
+  const {ctx,cw,ch,dpr}=renderer;
+  const size=Math.max(6,Math.ceil(Math.max(ch,cw)*dpr)+2);
+  if(!glyphBank || glyphBank.size!==size || glyphBank.font!==ctx.font || glyphBank.dpr!==dpr){
+    const atlas=document.createElement("canvas");
+    atlas.width=atlas.height=size*32;
+    const brush=atlas.getContext("2d");
+    brush.font=ctx.font;brush.textAlign="center";brush.textBaseline="middle";
+    glyphBank={size,font:ctx.font,dpr,atlas,brush,slots:new Map()};
+  }
+  const {atlas,brush,slots}=glyphBank;
+  const layer=Object.create(renderer);
+  const ink=Object.create(renderer.palette);
+  const tones=renderer.mobileTones || (renderer.mobileTones=new Map());
+  ink.tone=(value,r,g,b)=>{
+    const level=Math.round(value/12);
+    const key=((Math.round(r*20)*64+Math.round(g*20))*64+Math.round(b*20))*32+level;
+    if(!tones.has(key))tones.set(key,renderer.palette.tone(level*12,r,g,b));
+    return tones.get(key);
+  };
+  layer.palette=ink;
+  let background="";
+  layer.ctx={
+    globalAlpha:ctx.globalAlpha,fillStyle:"",
+    fillRect(){background=this.fillStyle},
+    fillText(symbol,x,y){
+      const key=background+"|"+symbol+"|"+this.fillStyle;
+      let index=slots.get(key);
+      if(index===undefined){
+        if(slots.size===1024){slots.clear();brush.resetTransform();brush.clearRect(0,0,atlas.width,atlas.height)}
+        index=slots.size;slots.set(key,index);
+        brush.setTransform(dpr,0,0,dpr,(index%32+.5)*size,((index>>5)+.5)*size);
+        if(background){brush.fillStyle=background;brush.fillRect(1-cw/2,-ch/2,cw-1,ch-1)}
+        brush.fillStyle=this.fillStyle;brush.fillText(symbol,0,0);
+      }
+      background="";
+      ctx.globalAlpha=this.globalAlpha;
+      ctx.drawImage(atlas,index%32*size,(index>>5)*size,size,size,Math.round(x*dpr-size/2),Math.round(y*dpr-size/2),size,size);
+    }
+  };
+  ctx.setTransform(1,0,0,1,0,0);
+  layer.drawSharks(time);
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+}
+function adapt(dt){
+  if(mobile || !adaptive || pixelBudget<=260000 || !dt || dt>250)return;
+  slow=Math.max(0,slow+(dt>29?1:-1));
+  if(slow>=12){
+    slow=0;pixelBudget=260000;
+    const scale=Math.min(pt.dpr,1,Math.sqrt(pixelBudget/(pt.width*pt.height)));
+    if(scale>=pt.dpr)return;
+    pt.dpr=scale;
+    pt.canvas.width=pt.bg.width=Math.round(pt.width*scale);
+    pt.canvas.height=pt.bg.height=Math.round(pt.height*scale);
+    pt.paintBackground();
+  }
+}
+function be(a){
+  mt=0;
+  if(!innerWidth||!innerHeight)return;
+  Te();let t=kt===void 0?0:Math.max(0,a-kt),n=Math.min(.08,t/1e3);kt=Math.max(kt??a,a);adapt(t);let e=Math.ceil(n*80);if(!school)for(let o=0;o<e;o++)Nt.step(n*1.32/e);pt.render(Nt,n);morphNotice(a);let i=Ut&&Yt&&!de.matches&&!document.hidden;pe||(me??=a,Gt=t>0&&t<=(mobile?85:36)?Gt+1:0,(!i||Gt>=3||a-me>=700)&&(pe=!0,Object.assign(window,{oceanReady:!0}))),i&&(mt=requestAnimationFrame(be))}function vt(){cancelAnimationFrame(mt),mt=0,kt=void 0,document.hidden||(mt=requestAnimationFrame(be))}var Rt=0,Ct=0;function Te(){if(!innerWidth||!innerHeight||Rt===innerWidth&&Ct===innerHeight)return;Rt=innerWidth,Ct=innerHeight;let a=1.65;pt.resize(Math.round(Rt*a),Math.round(Ct*a),Math.min(lowCost?Math.min(mobile?1.3:1,Math.sqrt(pixelBudget/(Rt*Ct*a*a))):adaptive?1.35:1.8,devicePixelRatio/a)),Nt.resize(Math.round(Rt*a),Math.round(Ct*a),pt.cellWidth,pt.cellHeight)}Object.assign(window,{oceanState(a,t,message=""){
+const label=fishOnly && a && t && !de.matches ? String(message).slice(0,80) : "";
+if(!a || !t || de.matches){school=null;mix=0}
+if(Ut!==a || Yt!==t || noticeWanted!==label){Ut=a;Yt=t;noticeWanted=label;vt()}
+}});addEventListener("resize",()=>{mt||vt()});de.addEventListener("change",vt);document.addEventListener("visibilitychange",vt);vt();})();
+
+</script><!--
+MIT License
+
+Copyright (c) 2026 drewdi
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
+</body></html>

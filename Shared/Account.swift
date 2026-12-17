@@ -1,0 +1,472 @@
+import Foundation
+import CryptoKit
+import Security
+
+struct InvalidHostCredential: LocalizedError {
+    var errorDescription: String? { "这台 Mac 的绑定凭证未通过验证。请先在手机设备列表删除旧记录，再退出本机并重新扫码。" }
+}
+
+enum SecureStore {
+    static func read<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+        var q = query(key)
+        q[kSecReturnData as String] = true
+        var value: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &value) == errSecSuccess, let data = value as? Data else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+    private static func query(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "PulseLink.Account", kSecAttrAccount as String: key]
+    }
+    static func save<T: Encodable>(_ value: T, _ key: String) throws {
+        let q = query(key)
+        let v: [String: Any] = [kSecValueData as String: try JSONEncoder().encode(value), kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        var status = SecItemUpdate(q as CFDictionary, v as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(q.merging(v) { _, b in b } as CFDictionary, nil) }
+        guard status == errSecSuccess else { throw LinkError("钥匙串写入失败。") }
+    }
+    #if os(iOS)
+    static func removeLibrary(_ root:String) throws {
+        let q:[String:Any]=[kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"PulseLink.Account",kSecMatchLimit as String:kSecMatchLimitAll,kSecReturnAttributes as String:true]
+        var output:CFTypeRef?
+        let status=SecItemCopyMatching(q as CFDictionary,&output)
+        guard status != errSecItemNotFound else{return}
+        guard status == errSecSuccess,let items=output as? [[String:Any]] else{throw LinkError("无法清理本机凭据。")}
+        for item in items {if let key=item[kSecAttrAccount as String] as? String,key==root || key.hasPrefix(root+"/"){try remove(key)}}
+    }
+    #endif
+    static func remove(_ key: String) throws {
+        #if os(macOS)
+        // Look up the exact stored item before deleting. An absent legacy login
+        // must not trigger a broad delete across the two macOS keychain stores.
+        var lookup = query(key)
+        lookup[kSecReturnPersistentRef as String] = true
+        var reference: CFTypeRef?
+        let found = SecItemCopyMatching(lookup as CFDictionary, &reference)
+        if found == errSecItemNotFound { return }
+        guard found == errSecSuccess, let reference else { throw LinkError("无法定位本机凭据（\(found)）。") }
+        var deletion = query(key)
+        deletion[kSecMatchItemList as String] = [reference]
+        let status = SecItemDelete(deletion as CFDictionary)
+        #else
+        let status = SecItemDelete(query(key) as CFDictionary)
+        #endif
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw LinkError("无法清理本机凭据（\(status)）。") }
+    }
+}
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+}
+struct CloudAccount: Codable {
+    let host: String
+    let port: UInt16
+    let username: String
+    let token: String
+    var loginMethod: String? = nil
+    static let routeClient: String = {
+        #if os(macOS)
+        let system = "macOS"
+        #else
+        let system = "iOS"
+        #endif
+        let info = Bundle.main.infoDictionary
+        return [system,info?["CFBundleShortVersionString"] as? String ?? "0",info?["CFBundleVersion"] as? String ?? "0"].joined(separator:"/")
+    }()
+    static let storage = "login"
+    static let service = SharkodeService.activeHost
+    var serviceHost: String { SharkodeService.host(host, port: port) }
+    static let client = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+
+    func post(_ path: String, data: Data? = nil, contentType:String = "application/json", timeout:TimeInterval = 18, attachment:Bool = false, privacy:Bool = false, videoRoute:String? = nil, pictureKind:String? = nil, visiblePreview: UUID? = nil) async throws -> Data {
+        var parts = URLComponents()
+        parts.scheme = "https"; parts.host = serviceHost; parts.port = Int(port); parts.path = "/v1/" + path
+        guard let url = parts.url else { throw LinkError("服务器地址无效。") }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = "POST"; request.httpBody = data
+        if path.hasSuffix("/pull") { request.setValue("1", forHTTPHeaderField:"X-Sharkode-Upload-Meter") }
+        if path.hasSuffix("/pull") || path.hasSuffix("/call") || videoRoute != nil {
+            request.setValue(Self.routeClient, forHTTPHeaderField:"X-Sharkode-Client")
+            #if os(macOS) && canImport(SharkPeer)
+            request.setValue("yes", forHTTPHeaderField:"X-Sharkode-Peer")
+            #endif
+        }
+        if let videoRoute {request.setValue(videoRoute,forHTTPHeaderField:"X-Sharkode-Video")}
+        if let pictureKind {request.setValue(pictureKind, forHTTPHeaderField:"X-Sharkode-Picture")}
+        if let visiblePreview, path.hasPrefix("routes/"), path.hasSuffix("/experience") {
+            request.setValue(visiblePreview.uuidString.lowercased(), forHTTPHeaderField:"X-Sharkode-Visible-Preview")
+        }
+        if privacy { request.setValue("privacy",forHTTPHeaderField:"X-Sharkode-Traffic") }
+        if attachment { request.setValue("attachment",forHTTPHeaderField:"X-Sharkode-Traffic") }
+        request.setValue("1",forHTTPHeaderField:"X-Sharkode-Meter")
+        request.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        let (body, response) = try await Self.client.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200, 202, 204: return body
+        case 503 where String(decoding: body, as: UTF8.self).contains("email_login_disabled"): throw LinkError("邮箱注册与登录当前不可用，请使用 Apple 继续。")
+        case 503 where String(decoding: body, as: UTF8.self).contains("mail_unavailable"): throw LinkError("邮箱验证码暂时无法发送，请稍后再试或使用 Apple 继续。")
+        case 422: throw LinkError("验证码无效或已过期，请重新获取。")
+        case 402 where path == "enroll/claim": throw LinkError("已达到当前套餐的设备数量上限。请移除一台设备后再绑定。")
+        case 409 where path == "enroll/claim": throw LinkError("此配对码已被其他账号领取。请在电脑上重新生成绑定码。")
+        case 401 where path == "enroll/claim": throw LinkError("当前账号无法验证，请重新登录后再绑定。")
+        case 403 where path == "enroll/claim": throw LinkError("无法授权此绑定请求，请检查账号状态并扫描新的绑定码。")
+        case 402 where videoRoute=="relay":
+            if let reason=RelayRestriction(rawValue:String(decoding:body,as:UTF8.self).trimmingCharacters(in:.whitespacesAndNewlines)){throw reason}
+            throw LinkError("暂时无法使用画面中转。")
+        case 412: throw LinkError("请更新 Sharkode 后再连接。")
+        case 426 where attachment: throw LinkError("请更新电脑端后再上传文件。")
+        case 402 where path=="commerce/upload-meter": throw RemoteRejection(reason:"今日免费文件上传次数已用完，明天再试或开通 Pro。")
+        case 402 where privacy || path=="commerce/privacy-access": throw RemoteRejection(reason:"隐私屏仅限 Pro 会员使用。")
+        case 402 where String(decoding: body, as: UTF8.self).contains("pro_feature_required"): throw RemoteRejection(reason: "AI 任务提醒和文件上传为 Pro 会员功能。可在设置中查看 Pro 会员。")
+        case 402: throw RemoteRejection(reason:"当前套餐的发送或设备额度已用完。可在设置中查看 Pro 会员。")
+        case 403: throw RemoteRejection(reason:"当前账号或电脑没有这项权限，请检查设备绑定和权益。")
+        case 409: throw LinkError("用户名已被使用，或配对码已被领取。")
+        case 410: throw LinkError("二维码已过期，请扫描电脑上的新码。")
+        case 400 where path.hasPrefix("email/") && path != "email/finish": throw LinkError("请检查邮箱地址。")
+        case 400 where path.hasPrefix("email/"): throw LinkError("请输入正确的邮箱、六位验证码和至少八位的密码。")
+        case 400 where path=="feedback": throw LinkError("请检查反馈内容、图片和联系方式")
+        case 413 where path=="feedback": throw LinkError("图片过大或无法读取")
+        case 503 where path.hasPrefix("watch/"): throw LinkError("任务推送暂不可用")
+        case 400: throw LinkError("用户名需为 3–48 位字母、数字或 . _ @ -，密码至少 8 位。")
+        case 401 where path == "apple/finish": throw LinkError("Apple 登录凭证未通过验证，请重新授权。")
+        #if os(macOS)
+        case 401 where path == "commerce/binding-state" || path == "commerce/unlink" || (path.hasPrefix("devices/") && path.hasSuffix("/pull")): throw InvalidHostCredential()
+        #endif
+        case 401: throw LinkError("账号或密码无效，或登录已过期。请重新登录。")
+        case 504: throw HostDidNotAnswer()
+        case 429: throw LinkError("登录过于频繁，请稍后再试。")
+        default: throw LinkError("服务器暂时无法处理请求。")
+        }
+    }
+    static func authenticate(server: String, username: String, password: String) async throws -> Self {
+        let raw = server.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URLComponents(string: raw.contains("://") ? raw : "https://" + raw),
+              url.scheme == "https", let host = url.host, !host.isEmpty, url.user == nil, url.password == nil,
+              url.path.isEmpty || url.path == "/", url.query == nil, url.fragment == nil, let port = UInt16(exactly: url.port ?? 443), port > 0 else { throw LinkError("请输入服务器的 HTTPS 域名或 IP 地址。") }
+        let session = Self(host: host, port: port, username: username, token: "")
+        let body = try await session.post("login", data: JSONEncoder().encode(["username": username, "password": password]))
+        guard let token = try JSONDecoder().decode([String:String].self, from: body)["token"], !token.isEmpty else { throw LinkError("登录响应无效。") }
+        let canonical = (try? JSONDecoder().decode([String:String].self, from: body))?["username"] ?? username
+        return Self(host: host, port: port, username: canonical, token: token)
+    }
+}
+
+enum RelayRestriction: String, LocalizedError, Identifiable {
+    case pro = "relay_pro_required"
+    case unavailable = "relay_disabled"
+    var id:String { rawValue }
+    var errorDescription:String? { "暂时无法直连电脑，请切换网络后重试。" }
+}
+
+struct CloudPacket: Codable {
+    var relayDenied: String?
+    let id: UUID
+    let data: Data
+    static func seal<T: Encodable>(_ value: T, id: UUID, pairing: Pairing, direction: String) throws -> Self {
+        return try sealBytes(JSONEncoder().encode(value), id: id, pairing: pairing, direction: direction)
+    }
+    static func sealBytes(_ bytes: Data, id: UUID, pairing: Pairing, direction: String) throws -> Self {
+        guard let device = pairing.device else { throw LinkError("需要使用账号设备绑定码。") }
+        let aad = Data("\(device.uuidString.lowercased())/\(id.uuidString.lowercased())/\(direction)".utf8)
+        let sealed = try AES.GCM.seal(bytes, using: SymmetricKey(data: pairing.secret), authenticating: aad)
+        return Self(id: id, data: sealed.combined!)
+    }
+    func open<T: Decodable>(_ type: T.Type, pairing: Pairing, direction: String) throws -> T {
+        try JSONDecoder().decode(type, from: openBytes(pairing: pairing, direction: direction))
+    }
+    func openBytes(pairing: Pairing, direction: String) throws -> Data {
+        guard let device = pairing.device else { throw LinkError("需要使用账号设备绑定码。") }
+        let aad = Data("\(device.uuidString.lowercased())/\(id.uuidString.lowercased())/\(direction)".utf8)
+        return try AES.GCM.open(AES.GCM.SealedBox(combined: data), using: SymmetricKey(data: pairing.secret), authenticating: aad)
+    }
+}
+struct CloudCall: Codable {
+    let request: Request
+    let expires: Double
+    var relayAfter: UUID?
+    var relayQuality: String?
+}
+
+// A pull client can acknowledge the exact frame queued to its decoder.
+// If the encoder restarted or the GOP changed, keep the full prefix.
+func relayDelta(_ reply: Reply, after id: UUID?) -> Reply {
+    guard let id, case .state(var state) = reply, state.frame?.avcPayload != nil,
+          let prefix = state.motionFrames,
+          let index = prefix.lastIndex(where: { $0.id == id && $0.avcPayload != nil }) else {return reply}
+    state.motionFrames = Array(prefix.dropFirst(index + 1))
+    state.deltaVideo = true
+    return .state(state)
+}
+
+struct VoiceReceiptMissing:Error {}
+
+enum CloudTransport {
+    static func account(_ pairing: Pairing) throws -> CloudAccount {
+        guard let account = SecureStore.read(CloudAccount.self, CloudAccount.storage), account.serviceHost.lowercased() == pairing.serviceHost.lowercased(), account.port == pairing.port else { throw LinkError("请先登录配对码对应的服务器。") }
+        return account
+    }
+    static func exchange(_ request: Request, pairing: Pairing) async throws -> Snapshot {
+        return try await exchange(request, pairing: pairing, using: account(pairing))
+    }
+    static func exchange(_ request: Request, pairing: Pairing, using account: CloudAccount, timeout: TimeInterval? = nil) async throws -> Snapshot {
+        guard let device = pairing.device else { throw LinkError("旧局域网绑定已停用，请扫描电脑上的账号绑定码。") }
+        let videoRoute:String?
+        var pictureKind:String?
+        switch request {
+        case .peerLease:videoRoute="direct"
+        case .openPreview:videoRoute="relay";pictureKind="open"
+        case .screen,.window,.readingWindow:videoRoute="relay";pictureKind="still"
+        case .videoWindow,.detailedWindow:videoRoute="relay";pictureKind="pull"
+        default:videoRoute=nil
+        }
+        let call = CloudCall(request: request, expires: Date().addingTimeInterval(15).timeIntervalSince1970)
+        let packet = try CloudPacket.seal(call, id: UUID(), pairing: pairing, direction: "call")
+        let privacy:Bool
+        if case .privacyScreen(_, _, let mode) = request {privacy = mode != "off"} else {privacy=false}
+        let isAttachment:Bool
+        if case .attachment = request {isAttachment=true} else {isAttachment=false}
+        let isText:Bool
+        if case .control(let action)=request, case .type=action.gesture {isText=true} else {isText=false}
+        #if canImport(SharkPeer)
+        if (isText || isAttachment || request.isDirectRead),
+           let value=try await DirectRequests.exchange(request,pairing:pairing,device:device) {return value}
+        #endif
+        let data:Data
+        do { data = try await account.post("devices/\(device.uuidString.lowercased())/call", data: JSONEncoder().encode(packet),timeout:timeout ?? (isText ? 9 : 18),attachment:isAttachment,privacy:privacy,videoRoute:videoRoute,pictureKind:pictureKind) }
+        catch let e as URLError where isText && [.timedOut,.networkConnectionLost,.notConnectedToInternet].contains(e.code) {throw VoiceReceiptMissing()}
+        catch is HostDidNotAnswer where isText {throw VoiceReceiptMissing()}
+        let answer = try JSONDecoder().decode(CloudPacket.self, from: data)
+        guard answer.id == packet.id else { throw LinkError("回执与请求不匹配。") }
+        switch try answer.open(Reply.self, pairing: pairing, direction: "reply") {
+        case .state(let state): return state
+        case .rejected(let message): throw RemoteRejection(reason: message)
+        }
+    }
+    static func frames(_ pairing: Pairing, window: String?, knownHost:Snapshot?=nil, reading: @escaping @MainActor @Sendable () -> (active: Bool, burst: Bool, video: Bool) = { (false, false, false) }) -> AsyncThrowingStream<Snapshot, Error> {
+        #if canImport(SharkPeer)
+        return RoutedPreview.frames(pairing,window:window,knownHost:knownHost,reading:reading)
+        #else
+        return relayFrames(pairing,window:window,reading:reading)
+        #endif
+    }
+    private static func previewRead(_ request:Request,pairing:Pairing) async throws -> Snapshot {
+        for retry in 0..<5 {
+            try Task.checkCancellation()
+            do { return try await exchange(request,pairing:pairing) }
+            catch let problem as RemoteRejection where problem.isPreviewTransient && retry<4 {
+                try await Task.sleep(for:.milliseconds(30*(retry+1)))
+            }
+        }
+        throw LinkError("正在刷新画面。")
+    }
+    static func relayFrames(_ pairing:Pairing, window:String?, reading:@escaping @MainActor @Sendable () -> (active:Bool,burst:Bool,video:Bool)) -> AsyncThrowingStream<Snapshot,Error> {
+        AsyncThrowingStream(bufferingPolicy: .bufferingNewest(1)) { stream in
+            let task = Task {
+                do {
+                    var cursor = 0.0
+                    var lastSharp = Date()
+                    var retryMotionAfter = Date.distantPast
+                    var displayVideo=false
+                    var hasInitialFrame = false
+                    var liveCapable = false
+                    var retryLiveAfter = Date.distantPast
+                    while !Task.isCancelled {
+                        let videoTarget=window ?? (displayVideo ? "$main-display":nil)
+                        if let window=videoTarget, liveCapable, Date() >= retryLiveAfter, await reading().video {
+                            do {
+                                let session = UUID()
+                                _ = try await exchange(.openPreview(window, session, quality: RemoteQuality.selected.wire), pairing: pairing)
+                                let viewer = try await PreviewViewer(account: account(pairing), pairing: pairing, session: session)
+                                try await viewer.consume { state in
+                                    stream.yield(state)
+                                    if state.frame?.avcPayload != nil, await !reading().video { throw LinkError("正在恢复图片预览。") }
+                                }
+                            } catch { try Task.checkCancellation() }
+                            retryLiveAfter = Date().addingTimeInterval(20)
+                            cursor = 0
+                        }
+                        let moving = await reading()
+                        if hasInitialFrame, moving.video || (moving.active && moving.burst), let window, Date() >= retryMotionAfter {
+                            do {
+                                let request: Request = moving.video ? .videoWindow(window, cursor) : .readingWindow(window, cursor)
+                                let state = try await previewRead(request,pairing:pairing)
+                                if state.unchanged == true {
+                                    if !moving.active && Date().timeIntervalSince(lastSharp) >= 2.8 {
+                                        let still = try await previewRead(.window(window),pairing:pairing)
+                                        cursor = max(cursor, still.frame?.sampledAt ?? 0)
+                                        stream.yield(still)
+                                        lastSharp = Date()
+                                    }
+                                    continue
+                                }
+                                lastSharp = .distantPast
+                                cursor = state.frame?.sampledAt ?? 0
+                                stream.yield(state)
+                                continue
+                            } catch {
+                                try Task.checkCancellation()
+                                retryMotionAfter = Date().addingTimeInterval(2)
+                            }
+                        }
+                        let state = try await previewRead(window.map(Request.window) ?? .screen,pairing:pairing)
+                        hasInitialFrame = state.frame != nil
+                        displayVideo=state.displayVideo==true
+                        liveCapable = state.supportsLivePreview == true
+                        cursor = 0
+                        stream.yield(state)
+                        if !moving.active && !(liveCapable && moving.video && Date() >= retryLiveAfter && (window != nil || displayVideo)) { try await Task.sleep(for: .milliseconds(65)) }
+                    }
+                    stream.finish()
+                } catch { stream.finish(throwing: error) }
+            }
+            stream.onTermination = { _ in task.cancel() }
+        }
+    }
+}
+
+@MainActor enum HostVideoPath {
+    static var last = ""
+    static var seen = Date.distantPast
+    static func record(_ path:String) { last=path; seen=Date() }
+    static var recent:String { Date().timeIntervalSince(seen)<15 ? last : "尚未观察到画面传输" }
+}
+
+@MainActor
+enum CloudDevice {
+    static func serve(pairing: Pairing, device: UUID, account: CloudAccount, releaseInput:@escaping @MainActor ()->Void = {},
+                      pauseVideo: @escaping @MainActor () -> Void = {},
+                      prepareDisplays: @escaping @MainActor () -> Void = {},
+                      expired: @MainActor () -> Void, handle: @escaping @MainActor (Request) async -> Reply, status: (String) -> Void) async {
+        let publisher = PreviewPublisher()
+        let peer = HostPeerSession()
+        peer.releaseInput=releaseInput
+        #if canImport(SharkPeer) && os(macOS)
+        peer.prepareDisplays=prepareDisplays
+        peer.pauseVideo=pauseVideo
+        #endif
+        defer { publisher.stop(); peer.stop() }
+        async let frames: Void = listen(pairing: pairing, device: device, account: account, publisher: publisher, peer:peer, expired:expired, handle: handle, status: status)
+        await listen(pairing: pairing, device: device, account: account, publisher: publisher, peer:peer, expired:expired, handle: handle, status: status)
+        await frames
+    }
+    private static func listen(pairing: Pairing, device: UUID, account: CloudAccount, publisher: PreviewPublisher, peer:HostPeerSession,
+                               expired: @MainActor () -> Void, handle: @escaping @MainActor (Request) async -> Reply, status: (String) -> Void) async {
+        @MainActor func execute(_ req:Request) async throws -> Reply {
+            if case .control(let action) = req, case .type = action.gesture,
+               account.token.split(separator:":").dropFirst(2).first?.hasPrefix("dev.") == true {
+                func measure(_ phase:String) async throws {
+                    _ = try await account.post("commerce/meter",data:JSONEncoder().encode(["Device":device.uuidString,"Action":action.id.uuidString,"Phase":phase]))
+                }
+                let refusal: RemoteRejection?
+                do {
+                    try await measure("reserve")
+                    refusal = nil
+                } catch let error as RemoteRejection {
+                    refusal = error
+                }
+                if let refusal {
+                    return .rejected(refusal.localizedDescription)
+                } else {
+                    let outcome = await handle(req)
+                    switch outcome {
+                    case .state: try await measure("commit")
+                    case .rejected: try await measure("release")
+                    }
+                    return outcome
+                }
+            } else { return await handle(req) }
+        }
+        let path = "devices/" + device.uuidString.lowercased()
+        while !Task.isCancelled {
+            do {
+                let raw = try await account.post(path + "/pull")
+                try Task.checkCancellation()
+                status("手机可连接")
+                guard !raw.isEmpty else { continue }
+                let packet = try JSONDecoder().decode(CloudPacket.self, from: raw)
+                let call = try packet.open(CloudCall.self, pairing: pairing, direction: "call")
+                let now = Date().timeIntervalSince1970
+                guard (now...now + 60).contains(call.expires) else { continue }
+                let reply: Reply
+                if let denied=packet.relayDenied, RelayRestriction(rawValue:denied) != nil, call.request.isRelayPicture {
+                    reply = .rejected("当前无法使用画面中转，请切换网络后重试直连。")
+                } else if case .peerOffer(let id,let offer) = call.request, case .state(var s) = await handle(.status) {
+                    do {
+                        #if os(macOS)
+                        s.remoteMicrophone=true // Capability only. Each press requires live host consent.
+                        #endif
+                        s.backgroundHold=true
+                        s.independentInput=true;s.peerPointer=true;s.deltaVideo=true; s.directRPC=true;s.companionPreview=true
+                        s.peerAnswer = try await peer.answer(id,offer,server:account.serviceHost) { req in
+                            do { return try await execute(req) }
+                            catch { return .rejected("未能确认执行结果，请查看电脑后再试。") }
+                        };reply = .state(s) }
+                    catch {reply = .rejected("直连暂不可用。")}
+                 } else if case .peerCandidates(let id,let update) = call.request {
+                    if let batch=peer.candidates(id,update), case .state(var s)=await handle(.status) {
+                        s.peerUpdates=batch
+                        reply = .state(s)
+                    } else { reply = .rejected("直连协商已结束。") }
+                } else if case .peerLease(let id) = call.request {
+                    let status=await handle(.status)
+                    if case .state=status, peer.renew(id) {reply=status}
+                    else {reply = .rejected("直连已结束。")}
+                } else if case .openPreview(let window, let session, let quality) = call.request {
+                    let ready = await handle(.status)
+                    if case .state = ready {
+                        try publisher.start(window: window, quality:RemoteQuality(rawValue:quality ?? "") ?? .auto, session: session, pairing: pairing, account: account, handle: handle)
+                    }
+                    reply = ready
+                } else if case .videoWindow = call.request {
+                    // Only requests from the cloud pull queue are relayed. Peer RPC also uses execute().
+                    let mode = call.relayQuality.flatMap(RemoteQuality.init(rawValue:))
+                    let captured = await PeerCapture.$quality.withValue(mode ?? .auto) {
+                        await PeerCapture.$compactVideo.withValue(mode?.compact(metered:true) ?? false) {
+                            await PeerCapture.$relayBitrate.withValue(mode == .auto ? 1_050_000 : 1_200_000) {
+                                await handle(call.request)
+                            }
+                        }
+                    }
+                    reply = relayDelta(captured, after:call.relayAfter)
+                } else { reply = try await execute(call.request) }
+                try Task.checkCancellation()
+                let answer = try CloudPacket.seal(reply, id: packet.id, pairing: pairing, direction: "reply")
+                _ = try await account.post(path + "/reply", data: JSONEncoder().encode(answer))
+                switch call.request {
+                case .videoWindow, .screen, .window, .detailedWindow:
+                    if case .state(let state)=reply, state.frame != nil { HostVideoPath.record("服务器中继") }
+                default: break
+                }
+            } catch is InvalidHostCredential {
+                if !Task.isCancelled { expired() }
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                status(error.localizedDescription)
+                try? await Task.sleep(for: .seconds(2))
+            }
+        }
+    }
+}
+
+struct RemoteRejection: LocalizedError {
+    var isPreviewTransient: Bool {
+        ["正在刷新画面。", "窗口发生变化，请等待下一帧。", "窗口暂未响应，可选择整屏视图。", "窗口绘制超时，可选择整屏视图。"].contains(reason)
+    }
+    let reason: String
+    var errorDescription: String? { reason }
+}
+
+
+struct HostDidNotAnswer: LocalizedError {
+    var errorDescription: String? { "电脑未接听。请确认双方使用同一个账号，且电脑已开启共享。" }
+}
+
+private extension Request {
+    var isRelayPicture:Bool {
+        switch self {
+        case .screen,.window,.readingWindow,.detailedWindow,.videoWindow,.openPreview:return true
+        default:return false
+        }
+    }
+}

@@ -1,0 +1,44 @@
+@import url('/console-kit/vendor/bootstrap-5.3.8/bootstrap.min.css') layer(consoleLibrary);
+@import url('/console-kit/vendor/tom-select-2.4.3/tom-select.css') layer(consoleSelect);
+.console,.entry{--bs-body-color:var(--ink);--bs-body-bg:var(--paper);--bs-border-color:var(--line);--bs-secondary-color:var(--quiet)}
+:is(.rail,.entry header) .brand{display:inline-flex;align-items:center;flex-direction:row;flex-wrap:nowrap;gap:8px;min-width:0;width:max-content;max-width:100%;line-height:1}
+:is(.rail,.entry header) .brand img{flex:none;display:block;object-fit:contain}
+:is(.rail,.entry header) .brand img.console-fin{width:25px;height:25px}
+:is(.rail,.entry header) .brand img:not(.console-fin){width:113px;height:auto}
+.console .table{--bs-table-color:var(--ink);--bs-table-bg:var(--paper);--bs-table-border-color:var(--line);--bs-table-hover-bg:var(--soft);--bs-table-hover-color:var(--ink);margin:0}
+.console .table thead th{background:var(--soft);vertical-align:middle;white-space:nowrap;color:var(--quiet)}
+.console .table td{vertical-align:middle}
+:is(.console,.entry) .form-control:not([type=checkbox]){color:var(--ink);background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:7px 10px;line-height:1.4;min-height:36px}
+:is(.console,.entry) .form-control:focus,.ts-wrapper.focus .ts-control{border-color:var(--quiet);outline:2px solid var(--focus,var(--quiet));outline-offset:2px;box-shadow:none}
+.console .btn,.entry .btn{--bs-btn-font-size:.84rem;--bs-btn-line-height:1.35;--bs-btn-border-radius:6px;--bs-btn-disabled-opacity:.48;min-height:34px}
+.console .tools,.console .panel-heading{align-items:end;gap:12px}
+.console .tools label,.console .panel-heading label,.entry label{min-width:0}
+.ts-wrapper{min-width:0;max-width:100%;font:inherit;color:var(--ink)}
+.ts-wrapper.single .ts-control{box-sizing:border-box;display:flex;align-items:center;min-height:36px;padding:6px 32px 6px 10px;background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:6px;box-shadow:none;cursor:pointer;line-height:1.4}
+.ts-control [data-value]{color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ts-wrapper.single .ts-control:after{content:"";position:absolute;right:13px;top:50%;width:7px;height:7px;margin:-5px 0 0;transform:rotate(45deg);border:solid var(--quiet);border-width:0 1.5px 1.5px 0}
+.ts-wrapper.dropdown-active .ts-control:after{transform:rotate(225deg);margin-top:-1px}
+.ts-dropdown{margin-top:5px;min-width:100%;width:max-content;max-width:min(380px,86vw);background:var(--paper);color:var(--ink);border:1px solid var(--line);border-radius:7px;padding:4px;box-shadow:0 8px 24px #0002;z-index:100;font:inherit}
+.ts-dropdown-content{max-height:min(240px,42dvh);overscroll-behavior:contain}
+.ts-dropdown .option{padding:7px 28px 7px 10px;border-radius:3px;line-height:1.45;position:relative}
+.ts-dropdown .option.selected:after{content:'✓';position:absolute;right:9px;font-weight:600}
+.ts-dropdown .active,.ts-dropdown .selected.active{color:var(--ink);background:var(--active)}
+.ts-wrapper.disabled{opacity:.6}
+.ts-wrapper.menu-above .ts-dropdown{top:auto!important;bottom:100%;margin:0 0 5px}
+:is(.console,.entry) select.tomselected.ts-hidden-accessible{position:absolute!important;display:block!important;width:1px!important;height:1px!important;min-height:0!important;padding:0!important;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.topbar .ts-wrapper,.entry header .ts-wrapper{width:108px;flex:none}
+.topbar .ts-dropdown,.entry header .ts-dropdown{right:0;left:auto}
+@media (max-width:600px){.entry header .brand img:not(.console-fin),.rail .brand img:not(.console-fin){width:98px}.entry header .brand{gap:5px}.entry header{gap:8px}}
+.select-field{display:grid;align-content:start;gap:5px;min-width:120px}
+.select-field>label{margin:0;padding:0;width:auto;font-size:12px}
+.console .tools .select-field>label{width:auto}.entry #login{display:grid;grid-template-columns:auto 1fr;align-items:center;column-gap:12px}
+.entry #login>*{grid-column:1/-1}
+.entry #login>.entry-mark{grid-column:1;grid-row:1;margin:0;width:34px;height:34px;object-fit:contain}
+.entry #login>h1{grid-column:2;grid-row:1;margin:0;line-height:1.25}
+@media(max-width:780px){
+  .console{grid-template-rows:auto 1fr}
+  .console .rail{align-self:start;align-content:start;gap:8px;padding:12px 16px 6px}
+  .console .rail nav{margin:0;scroll-padding-inline:8px;scrollbar-width:thin}
+  .console .rail nav a{white-space:nowrap;line-height:20px;padding:6px 9px}
+  .console .tools{flex-wrap:wrap}
+}

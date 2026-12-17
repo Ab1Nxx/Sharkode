@@ -1,0 +1,352 @@
+import Foundation
+
+// Each viewer is authenticated for one host, window request and relay session.
+struct RelayPlayback {
+    private var started = false
+    private var lastSample = -Double.infinity
+
+    mutating func accept(_ frame: DesktopFrame) -> Bool {
+        guard let time = frame.sampledAt, time.isFinite, time > lastSample else { return false }
+        if let payload = frame.avcPayload {
+            guard !payload.isEmpty else { return false }
+            started = true
+        } else {
+            guard started, !frame.jpeg.isEmpty else { return false }
+        }
+        lastSample = time
+        return true
+    }
+}
+
+// Back off quickly on congested relay paths. Recover gradually only while
+// acknowledgements continue to arrive, never just because the screen is idle.
+struct RelayVideoBudget {
+    private(set) var rate: Int
+    private let ceiling: Int
+    init(automatic: Bool = true) {
+        rate = automatic ? 900_000 : 1_200_000
+        ceiling = automatic ? 1_050_000 : 1_650_000
+    }
+    private var changed = -Double.infinity
+    private var healthySince: Double?
+    mutating func observe(seconds: Double, now: Double) {
+        if seconds > 0.25 {
+            healthySince = nil
+            if now - changed >= 0.8 {
+                rate = max(550_000, rate * 2 / 3)
+                changed = now
+            }
+        } else if seconds < 0.15 {
+            if let start = healthySince, now - start >= 3 {
+                rate = min(ceiling, rate + 150_000)
+                changed = now
+                healthySince = now
+            } else if healthySince == nil { healthySince = now }
+        } else { healthySince = nil }
+    }
+}
+
+private enum PreviewMessage: Codable {
+    case frames(Snapshot), input(DesktopAction), receipt(UUID, String?), seen(Double)
+}
+
+private extension Gesture {
+    var isPreviewInput: Bool {
+        switch self {
+        case .padRelative, .pointerMove, .click, .scrollPixels, .scrollToBottom: return true
+        default: return false
+        }
+    }
+}
+
+private struct PreviewWire {
+    let session: UUID
+    let pairing: Pairing
+    let socket: URLSessionWebSocketTask
+    let host: Bool
+
+    init(account: CloudAccount, pairing: Pairing, session: UUID, host: Bool) throws {
+        guard let device = pairing.device else { throw LinkError("设备尚未绑定。") }
+        var parts = URLComponents()
+        parts.scheme = "wss"; parts.host = account.serviceHost; parts.port = Int(account.port)
+        parts.path = "/v1/preview/\(device.uuidString.lowercased())/\(session.uuidString.lowercased())/" + (host ? "host" : "viewer")
+        guard let url = parts.url else { throw LinkError("实时连接地址无效。") }
+        var request = URLRequest(url: url, timeoutInterval: 8)
+        request.networkServiceType = .responsiveData
+        request.setValue("Bearer " + account.token, forHTTPHeaderField: "Authorization")
+        request.setValue("1", forHTTPHeaderField: "X-Sharkode-Meter")
+        request.setValue(CloudAccount.routeClient, forHTTPHeaderField:"X-Sharkode-Client")
+        #if canImport(SharkPeer)
+        if host { request.setValue("yes", forHTTPHeaderField:"X-Sharkode-Peer") }
+        #endif
+        self.session = session
+        self.pairing = pairing
+        self.host = host
+        socket = CloudAccount.client.webSocketTask(with: request)
+        socket.maximumMessageSize = 3_500_000
+        socket.resume()
+    }
+
+    private func direction(host: Bool) -> String { "preview/\(session.uuidString)/" + (host ? "host" : "viewer") }
+
+    func send(_ message: PreviewMessage) async throws {
+        let encoder = PropertyListEncoder()
+        encoder.outputFormat = .binary
+        let packet = try CloudPacket.sealBytes(encoder.encode(message), id: UUID(), pairing: pairing, direction: direction(host: host))
+        try await socket.send(.data(try encoder.encode(packet)))
+    }
+
+    func receive() async throws -> PreviewMessage {
+        guard case .data(let data) = try await socket.receive() else { throw LinkError("实时连接格式无效。") }
+        let packet = try PropertyListDecoder().decode(CloudPacket.self, from: data)
+        let payload = try packet.openBytes(pairing: pairing, direction: direction(host: !host))
+        return try PropertyListDecoder().decode(PreviewMessage.self, from: payload)
+    }
+
+    func close() { socket.cancel(with: .goingAway, reason: nil) }
+}
+
+@MainActor
+final class PreviewPublisher {
+    private var task: Task<Void, Never>?
+    private var wire: PreviewWire?
+
+    func stop() { task?.cancel(); wire?.close(); wire = nil; task = nil }
+
+    func start(window: String, quality:RemoteQuality = .auto, session: UUID, pairing: Pairing, account: CloudAccount,
+               handle: @escaping @MainActor (Request) async -> Reply) throws {
+        stop()
+        let channel = try PreviewWire(account: account, pairing: pairing, session: session, host: true)
+        wire = channel
+        task = Task {
+            let stream = PublisherSession(channel: channel, window: window, handle: handle)
+            await PeerCapture.$quality.withValue(quality) { await stream.run() }
+        }
+    }
+
+    @MainActor private final class PublisherSession {
+        let channel: PreviewWire
+        let window: String
+        let handle: @MainActor (Request) async -> Reply
+        var lastSeen = 0.0
+        var lastContact = Date()
+        var frameIDs: [UUID: Double] = [:]
+
+        init(channel: PreviewWire, window: String, handle: @escaping @MainActor (Request) async -> Reply) {
+            self.channel = channel; self.window = window; self.handle = handle
+        }
+
+        func run() async {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { try? await PeerCapture.$compactVideo.withValue(PeerCapture.quality.compact(metered:true)) { try await self.publish() } }
+                group.addTask { try? await self.inputs() }
+                _ = await group.next()
+                channel.close(); group.cancelAll()
+            }
+        }
+
+        func inputs() async throws {
+            while !Task.isCancelled {
+                let message = try await channel.receive()
+                lastContact = Date()
+                switch message {
+                case .seen(let time):
+                    if time.isFinite { lastSeen = max(lastSeen, time) }
+                case .input(let action):
+                    guard action.gesture.isPreviewInput, frameIDs[action.frame] != nil else {
+                        try await channel.send(.receipt(action.id, "请在新画面上操作。")); continue
+                    }
+                    let reply = await handle(.control(action))
+                    if case .rejected(let reason) = reply { try await channel.send(.receipt(action.id, reason)) }
+                    else { try await channel.send(.receipt(action.id, nil)) }
+                default: throw LinkError("实时输入格式无效。")
+                }
+            }
+        }
+
+        func publish() async throws {
+            var cursor = 0.0
+            var stillAt = Date.distantPast
+            var lastSent = Date.distantPast
+            var outstanding: [(stamp:Double, bytes:Int, sent:Double)] = []
+            var budget = RelayVideoBudget(automatic: PeerCapture.quality == .auto)
+            while !Task.isCancelled {
+                guard Date().timeIntervalSince(lastContact) < 8 else { return }
+                let tick = ProcessInfo.processInfo.systemUptime
+                if let ack = outstanding.last(where:{ $0.stamp <= lastSeen }) {
+                    budget.observe(seconds:tick-ack.sent,now:tick)
+                    outstanding.removeAll { $0.stamp <= lastSeen }
+                }
+                // Bound queued encoded data as well as packet count. A large
+                // keyframe should not carry several stale batches behind it.
+                if let oldest = outstanding.first,
+                   outstanding.count >= 3 || outstanding.reduce(0,{ $0+$1.bytes }) >= 56*1024 ||
+                    tick-oldest.sent >= 0.18 {
+                    try await Task.sleep(for:.milliseconds(4))
+                    continue
+                }
+                let response = await PeerCapture.$relayBitrate.withValue(budget.rate) {
+                    await handle(.videoWindow(window, cursor))
+                }
+                guard case .state(var state) = response else { return }
+                if state.unchanged == true {
+                    // Modern Mac capture renews a static frame itself. A JPEG
+                    // inserted into AVC would invalidate the decoder references.
+                    if state.mediaPush == true && cursor > 0 && Date().timeIntervalSince(lastSent) < 3.5 { continue }
+                    // A real recapture renews the input token even after a long quiet period.
+                    let now = Date()
+                    if now.timeIntervalSince(lastSent) < 0.45 || now.timeIntervalSince(stillAt) < 2.8 { continue }
+                    guard case .state(let still) = await handle(.window(window)) else { return }
+                    state = still; stillAt = now
+                } else { stillAt = .distantPast }
+                guard let newest = state.frame, let time = newest.sampledAt, time > cursor else { continue }
+                var frames = (state.motionFrames ?? []) + [newest]
+                // Ordered delivery preserves decoder references between messages. If
+                // capture skipped over our cursor, restart from the included keyframe.
+                if let index = frames.firstIndex(where: { $0.sampledAt == cursor }) {
+                    frames = Array(frames.dropFirst(index + 1))
+                }
+                if let key = frames.lastIndex(where:{ $0.avcParameterSets != nil }), key > 0 {
+                    frames.removeFirst(key)
+                }
+                guard let last = frames.popLast() else { continue }
+                state.frame = last; state.motionFrames = frames
+                let oldest = ProcessInfo.processInfo.systemUptime - 6
+                frameIDs = frameIDs.filter { $0.value >= oldest }
+                for frame in frames + [last] { frameIDs[frame.id] = frame.sampledAt }
+                let sentAt = ProcessInfo.processInfo.systemUptime
+                try await channel.send(.frames(state))
+                HostVideoPath.record("服务器中继")
+                let bytes = (frames+[last]).reduce(0) { $0 + ($1.avcPayload?.count ?? $1.jpeg.count) }
+                cursor = time; outstanding.append((time,bytes,sentAt)); lastSent = Date()
+            }
+        }
+    }
+}
+
+@MainActor
+final class PreviewViewer {
+    private static var viewers = [UUID: PreviewViewer]()
+    private let channel: PreviewWire
+    private var pending: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private var prefix: [DesktopFrame] = []
+    private var pendingMoves = Set<UUID>()
+    private var lastMedia = ContinuousClock.now
+    private var relativeInput = false
+    private var displayedIDs = Set<UUID>()
+    private var recentIDs: [UUID] = []
+
+    static func input(_ action: DesktopAction, device: UUID?) async throws -> Bool {
+        guard action.gesture.isPreviewInput, let device, let viewer = viewers[device], viewer.displayedIDs.contains(action.frame) else { return false }
+        if case .padRelative = action.gesture, !viewer.relativeInput { return false }
+        if (action.gesture.isPointerMotion || action.gesture.isContinuousDelta), viewer.pendingMoves.count < 3 {
+            viewer.pendingMoves.insert(action.id)
+            do {try await viewer.channel.send(.input(action))}
+            catch {viewer.pendingMoves.remove(action.id);throw error}
+            return true
+        }
+        try await viewer.sendInput(action)
+        return true
+    }
+
+    private func sendInput(_ action: DesktopAction) async throws {
+        try await withCheckedThrowingContinuation { continuation in
+            pending[action.id] = continuation
+            Task {
+                do {
+                    try await channel.send(.input(action))
+                    try await Task.sleep(for: .seconds(3))
+                    if let wait = pending.removeValue(forKey:action.id) {
+                        wait.resume(throwing:LinkError("电脑未及时确认操作，请查看当前画面。"))
+                    }
+                } catch { channel.close() }
+            }
+        }
+    }
+
+    init(account: CloudAccount, pairing: Pairing, session: UUID) throws {
+        channel = try PreviewWire(account: account, pairing: pairing, session: session, host: false)
+    }
+
+    #if os(iOS)
+    func measurePing(_ reply: @escaping @MainActor (Int) -> Void) {
+        let start = ProcessInfo.processInfo.systemUptime
+        channel.socket.sendPing { error in
+            guard error == nil else {return}
+            let ms = max(1,Int(((ProcessInfo.processInfo.systemUptime-start)*1000).rounded()))
+            Task { @MainActor in reply(ms) }
+        }
+    }
+    #endif
+    func close() { channel.close() }
+
+    func consume(_ yield: (Snapshot) async throws -> Void) async throws {
+        guard let device = channel.pairing.device else { return }
+        Self.viewers[device] = self
+        defer {
+            channel.close()
+            if Self.viewers[device] === self { Self.viewers[device] = nil }
+            for wait in pending.values { wait.resume(throwing: LinkError("实时连接已断开。")) }
+            pending.removeAll(); pendingMoves.removeAll()
+        }
+        // A socket can still receive receipts after its video publisher has stalled.
+        lastMedia = .now
+        let watchdog = Task { @MainActor in
+            while !Task.isCancelled {
+                do { try await Task.sleep(for:.seconds(1)) } catch {return}
+                if lastMedia.duration(to:.now) >= .seconds(6) { channel.close();return }
+            }
+        }
+        defer {watchdog.cancel()}
+        var awaitingKeyframeSince: ContinuousClock.Instant?
+        try await withTaskCancellationHandler {
+            while !Task.isCancelled {
+                switch try await channel.receive() {
+                case .frames(var state):
+                    guard let last = state.frame, let time = last.sampledAt else { throw LinkError("实时画面无效。") }
+                    relativeInput = state.hostPlatform != "windows" || state.relayRelativePad == true
+                    let frames = (state.motionFrames ?? []) + [last]
+                    for frame in frames {
+                        if frame.avcPayload == nil || frame.avcParameterSets != nil { prefix.removeAll(keepingCapacity: true) }
+                        if frame.avcPayload != nil, !prefix.isEmpty || frame.avcParameterSets != nil {
+                            prefix.append(frame)
+                            if prefix.count > 128 { prefix.removeAll(keepingCapacity:true) }
+                        }
+                        recentIDs.append(frame.id); displayedIDs.insert(frame.id)
+                    }
+                    if recentIDs.count > 160 {
+                        for id in recentIDs.prefix(recentIDs.count-160) { displayedIDs.remove(id) }
+                        recentIDs.removeFirst(recentIDs.count-160)
+                    }
+                    if last.avcPayload != nil {
+                        guard !prefix.isEmpty else {
+                            // Acknowledge skipped batches so the host can send the next keyframe.
+                            let since = awaitingKeyframeSince ?? .now
+                            awaitingKeyframeSince = since
+                            if since.duration(to:.now) > .seconds(5) { throw LinkError("等待视频关键帧超时。") }
+                            try await channel.send(.seen(time))
+                            continue
+                        }
+                        // Restore the decoder prefix locally: AsyncStream may drop a batch.
+                        state.motionFrames = Array(prefix.dropLast())
+                    }
+                    lastMedia = .now
+                    awaitingKeyframeSince=nil
+                    try await yield(state)
+                    try await channel.send(.seen(time))
+                case .receipt(let id, let error):
+                    if pendingMoves.remove(id) != nil {
+                        // A rejected preview token must not be retried against a new window.
+                        if error != nil { displayedIDs.removeAll(); recentIDs.removeAll() }
+                        continue
+                    }
+                    if let continuation = pending.removeValue(forKey: id) {
+                        if let error { continuation.resume(throwing: LinkError(error)) }
+                        else { continuation.resume() }
+                    }
+                default: throw LinkError("实时画面格式无效。")
+                }
+            }
+        } onCancel: { [channel] in channel.close() }
+    }
+}

@@ -1,0 +1,12 @@
+<resources>
+ <style name="SharkodeBase" parent="@android:style/Theme.Material.Light.NoActionBar">
+  <item name="android:windowBackground">#f8f7f3</item>
+  <item name="android:statusBarColor">#f8f7f3</item>
+  <item name="android:navigationBarColor">@android:color/transparent</item>
+  <item name="android:windowLightNavigationBar">true</item>
+  <item name="android:enforceNavigationBarContrast">false</item>
+  <item name="android:windowLightStatusBar">true</item>
+  <item name="android:colorAccent">#181818</item>
+ </style>
+ <style name="SharkodeStart" parent="SharkodeBase"/>
+</resources>

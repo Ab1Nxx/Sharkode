@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>运营管理 · Sharkode</title>
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="/media/fin.png" />
+    <script src="/console-kit/appearance.js"></script>
+    <link rel="stylesheet" href="/admin-style.css?v=2071" />
+    <link rel="stylesheet" href="/console-kit/ledger/ledger.css?v=10" />
+    <script defer src="/console-kit/ledger/ledger.js?v=18"></script>
+    <link rel="stylesheet" href="/console-kit/ledger/sponsors.css?v=2" />
+    <script defer src="/console-kit/ledger/sponsors.js?v=2"></script>
+    <script defer src="workbench.js"></script>
+    <script defer src="console.js?v=2078"></script>
+  </head>
+  <body class="console ledger">
+    <aside class="rail">
+      <a class="brand" href="/" aria-label="Sharkode 官网"
+        ><img class="console-fin" src="/media/fin.png?v=204" alt=""><img src="/media/wordmark.png" alt="Sharkode"
+      /></a>
+      <button id="nav-toggle" aria-controls="ledger-nav" aria-expanded="false" aria-label="导航菜单"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/menu.svg)"></i></button><nav id="ledger-nav" aria-label="运营管理">
+<small>日常运营</small>
+<a href="#overview"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/house.svg)"></i>运营总览</a>
+<a href="#accounts"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/users.svg)"></i>账户管理</a>
+<a href="#transactions"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/shopping-cart.svg)"></i>订单管理</a>
+<a href="#friends"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/users-round.svg)"></i>好友邀请</a>
+<a href="#policy"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/layers.svg)"></i>权益策略</a>
+<a href="#support"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/headset.svg)"></i>支持工单<b id="ticket-count" hidden></b></a>
+<small>管理</small>
+<a href="#phone-announcement"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/key-round.svg)"></i>产品设置</a>
+<a href="#routes"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/chart-no-axes-combined.svg)"></i>路由指标</a>
+<a href="#team"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/users-round.svg)"></i>团队与角色</a>
+<a href="#settings"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/settings.svg)"></i>账户与设置</a>
+<small>内容与工具</small>
+<a href="#sponsors"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/monitor.svg)"></i>广告管理</a>
+<a href="#mail"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/mail.svg)"></i>电子通讯</a>
+<a href="#editorial"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/square-pen.svg)"></i>内容编辑</a>
+<a href="#offers"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/apple.svg)"></i>会员礼品码</a>
+<a href="#devices"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/monitor.svg)"></i>绑定设备</a>
+<a href="#audit"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/clipboard-list.svg)"></i>审计日志</a></nav>
+    </aside>
+    <main>
+      <header class="topbar">
+        <span class="console-path">企业管理后台 <i>/</i> <b id="crumb">运营总览</b></span>
+        <div class="top-actions"><div class="theme-choice"><span>主题：</span><select id="appearance" aria-label="界面外观"><option value="light">浅色</option><option value="dark">深色</option><option value="system">系统</option></select></div>
+        <button class="org-link" data-go="settings">账户： Sharkode 企业 <i class="arr"></i></button>
+        <button id="notification" class="top-icon" aria-label="查看待处理支持工单"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/bell.svg)"></i></button><button id="ledger-help" class="top-icon" aria-label="后台使用说明"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/circle-help.svg)"></i></button>
+        <button id="profile-trigger" aria-expanded="false" aria-controls="operator-menu" aria-label="账户菜单"><b id="monogram">S</b><i class="arr"></i></button>
+        <div id="operator-menu" hidden><strong id="operator-name"></strong><button data-go="settings">账户与设置</button><button id="logout">退出登录</button></div></div>
+      </header>
+      <div class="title-line"><div class="page-title"><h1 id="heading">运营总览</h1></div><div id="ledger-tools">
+        <button id="global-search"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/search.svg)"></i><span>搜索账号、订单、工单、设备或策略...</span></button>
+        <div class="span-select"><select id="ledger-span" aria-label="统计周期"><option value="7">近 7 天</option><option value="30">近 30 天</option><option value="custom">自定义</option></select></div>
+        <button id="ledger-range"><i class="li" aria-hidden="true" style="--glyph:url(/console-kit/ledger/icons/calendar-days.svg)"></i><span></span></button><button class="ledger-primary" id="run-query">查询</button>
+      </div><button id="refresh" class="refresh" hidden>刷新数据</button></div>
+      <div id="product-tabs" class="profile-tabs" role="navigation" aria-label="产品设置" hidden>
+        <button data-product="phone-announcement">系统通知</button>
+        <button data-product="updates">版本更新提醒</button>
+        <button data-product="email-access">登录方式</button>
+      </div>
+      <p id="notice" role="status"></p>
+      <div id="view"></div>
+    </main>
+    <dialog id="ledger-dialog" aria-labelledby="ledger-dialog-title"><div class="drawer-head"><h2 id="ledger-dialog-title"></h2><button type="button" aria-label="关闭" onclick="this.closest('dialog').close()">×</button></div><div id="ledger-dialog-body"></div></dialog>
+    <dialog id="detail" aria-labelledby="detail-title">
+      <div class="drawer-head"><span>账号详情</span><button class="quiet" id="close">关闭 ×</button></div>
+      <h2 id="detail-title"></h2>
+      <div id="profile"></div>
+      <div id="detail-note" role="status"></div>
+    </dialog>
+    <dialog id="workspace-dialog" aria-labelledby="workspace-title"><div class="drawer-head"><h2 id="workspace-title"></h2><button type="button" class="quiet" onclick="this.closest('dialog').close()">关闭 ×</button></div><div id="workspace-form"></div><p role="status" id="workspace-status"></p></dialog>
+  </body>
+</html>

@@ -1,0 +1,8 @@
+<!doctype html><html lang="{{.Lang}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0;background:#f6f5f0;color:#1c201d;font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr><td align="center" style="padding:32px 16px"><table role="presentation" width="100%" style="max-width:480px;background:#fff;border:1px solid #c8c8c0;border-radius:20px"><tr><td style="padding:32px">
+<div style="font:italic bold 32px Georgia,serif;letter-spacing:-1px">Sharkode</div><hr style="border:0;border-top:1px solid #d9dad3;margin:24px 0">
+<h1 style="font-size:24px;line-height:1.3;font-weight:540">{{.Title}}</h1>{{.Formatted}}
+{{if .Code}}<p dir="ltr" style="font:30px monospace;letter-spacing:5px;background:#f5f5f1;padding:16px;text-align:center;border-radius:12px">{{.Code}}</p>{{end}}
+{{if .URL}}<p style="margin:26px 0"><a href="{{.URL}}" style="display:inline-block;background:#1c201d;color:white;text-decoration:none;padding:12px 22px;border-radius:24px">{{.Action}}</a></p>{{end}}
+{{if .Foot}}<p style="color:#62655f;font-size:13px">{{.Foot}}</p>{{end}}
+<hr style="border:0;border-top:1px solid #d9dad3;margin:24px 0 12px"><p style="margin:0;font-size:13px;color:#656861"><a style="color:inherit" href="https://{{.Site}}">{{.Site}}</a>{{if .Unsubscribe}} · <a style="color:inherit" href="{{.Unsubscribe}}">{{.Leave}}</a>{{end}}</p></td></tr></table></td></tr></table></body></html>

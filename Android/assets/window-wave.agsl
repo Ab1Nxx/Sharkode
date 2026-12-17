@@ -1,0 +1,42 @@
+// Android port of fieldAt and waveLens in ThirdParty/DistortionWavesKit.
+// Distances are expressed in logical points before conversion to layer pixels.
+uniform shader page;
+uniform float2 size;
+uniform float2 origin;
+uniform float density;
+uniform float time;
+uniform float moved;
+uniform float side;
+half4 atPoint(float2 pt) {
+    return page.eval(clamp(pt * density,float2(.5),size-float2(.5)));
+}
+half4 main(float2 p) {
+    float2 extent=size/density, pt=p/density;
+    bool star=origin.x>=0.;
+    float2 center=star?origin/density:float2(extent.x*.5,extent.y-1.);
+    float2 raw=pt-center;
+    float x=clamp((time-.28)/2.3,0.,1.);
+    float squash=1.+.4*smoothstep(0.,.5,moved);
+    float spine=(star?0.:23.)*(1.-smoothstep(0.,.45,moved));
+    float mx=raw.x*squash;
+    float2 v=float2(max(abs(mx)-spine,0.),raw.y);
+    float2 grad=float2(v.x*sign(raw.x)*squash,v.y)/max(length(v),.001);
+    float g=max(length(grad),.001);
+    float2 normal=grad/g;
+    float radius=mix(1.,length(star?max(center,extent-center)*float2(1.4,1.):float2(extent.x*.7,extent.y))+214.8,moved);
+    float bend=.62*sin(mx*.0058+time*1.1)+.38*sin(mx*.01218-time*1.5+1.7);
+    float distance=(length(v)-radius)/g+22.*smoothstep(0.,.3,moved)*bend;
+    float cover=side>0. && time>.28?smoothstep(-60.,60.,distance):1.;
+    if(cover<.001)return half4(0.);
+    float u=distance/(150.*(distance>0.?.85:1.5));
+    float lift=exp(-u*u)*smoothstep(0.,.05,x)*(1.-smoothstep(.2,.55,x));
+    float gravity=24.*smoothstep(0.,.28,time)*(1.-smoothstep(0.,.22,time-.28));
+    float r=max(length(raw),1.);
+    float2 inward=raw/r, swell=normal*34.*lift;
+    float2 q=pt-swell+inward*gravity*exp(-r/900.);
+    float2 split=(swell-inward*gravity*exp(-r/240.))*.78;
+    if(dot(split,split)<.0625)return atPoint(q)*half(cover);
+    half4 a=atPoint(q-split),b=atPoint(q-split*.5),c=atPoint(q),d=atPoint(q+split*.5),e=atPoint(q+split);
+    return half4(a.r*.571+b.r*.343+c.r*.086,b.g*.206+c.g*.588+d.g*.206,
+                 c.b*.086+d.b*.343+e.b*.571,(a.a+b.a+c.a+d.a+e.a)*.2)*half(cover);
+}

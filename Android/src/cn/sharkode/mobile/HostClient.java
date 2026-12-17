@@ -1,0 +1,148 @@
+package cn.sharkode.mobile;
+import android.app.Activity;
+import android.os.Bundle;
+import android.webkit.*;
+import android.net.Uri;
+import android.util.Base64;
+import org.json.JSONObject;
+import java.io.*;
+import java.net.*;
+import java.util.*;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ExecutorService;
+import javax.crypto.*;
+import javax.crypto.spec.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+final class HostClient {
+    static final class InvalidCode extends IOException{
+        InvalidCode(){super("验证码错误或已过期，请重新输入或获取新验证码");}
+    }
+    static volatile String routeClient="";
+    private String token="", device="";
+    private byte[] secret;
+    volatile peer.Link rpcLink;
+    static final class RelayDenied extends IOException {
+        final boolean pro;
+        RelayDenied(boolean pro){super("暂时无法直连电脑");this.pro=pro;}
+    }
+    static final class UpgradeRequired extends IOException {
+        UpgradeRequired(){super("请更新 Sharkode 后再连接。");}
+    }
+    static final class AccessDenied extends IOException {
+        final int status;
+        AccessDenied(int status){super(status==401?"登录已过期，请在设置中退出并重新登录":"电脑未授权，点此管理设备或重新扫码");this.status=status;}
+    }
+    static final class Rejected extends IOException { Rejected(String message){super(message);} }
+    String deviceId(){return device;}
+    String voiceToken(){return token;}
+    JSONObject session(String email,String computer,String target)throws Exception {
+        return new JSONObject().put("email",email).put("computer",computer).put("target",target).put("token",token).put("device",device).put("secret",secret==null?"":Base64.encodeToString(secret,2));
+    }
+    void restore(JSONObject state)throws Exception {token=state.getString("token");device=state.optString("device");secret=device.isEmpty()?null:Base64.decode(state.getString("secret"),0);}
+    JSONObject post(String path,JSONObject body)throws Exception{return post(path,body,false);}
+    private JSONObject post(String path,JSONObject body,boolean file)throws Exception{return post(path,body,file,null,null,null);}
+    private JSONObject post(String path,JSONObject body,boolean file,String route,PreviewRequest preview,String pictureKind)throws Exception{
+        HttpURLConnection c=(HttpURLConnection)new URL("https://gateway.example.invalid/v1/"+path).openConnection();
+        try{
+            if(preview!=null)preview.attach(c);
+            // Only the authenticated lease uses the direct metering lane.
+            // Never let one signalling timeout outlive the entire lease.
+            boolean lease="direct".equals(route);
+            c.setConnectTimeout(lease?1400:10000);
+            c.setReadTimeout(lease?2200:18000);
+            c.setInstanceFollowRedirects(false);
+            c.setRequestMethod("POST");c.setDoOutput(true);c.setRequestProperty("Content-Type","application/json");
+            if(path.endsWith("/call")&&!routeClient.isEmpty())c.setRequestProperty("X-Sharkode-Client",routeClient);
+            if(pictureKind!=null)c.setRequestProperty("X-Sharkode-Picture",pictureKind);
+            if(route!=null)c.setRequestProperty("X-Sharkode-Video",route);
+            if(file)c.setRequestProperty("X-Sharkode-Traffic","attachment");
+            c.setRequestProperty("X-Sharkode-Meter","1");
+            if(!token.isEmpty())c.setRequestProperty("Authorization","Bearer "+token);
+            try(OutputStream o=c.getOutputStream()){o.write(body.toString().getBytes(UTF_8));}
+            int status=c.getResponseCode();
+            if(status/100!=2&&("email/finish".equals(path)||"email/code".equals(path))){
+                String reason=null;
+                if(c.getErrorStream()!=null){
+                    try(BufferedReader in=new BufferedReader(new InputStreamReader(c.getErrorStream(),UTF_8))){
+                        reason=in.readLine();
+                    }
+                }
+                if(status==422&&"invalid_code".equals(reason))throw new InvalidCode();
+                throw new IOException(EmailFlow.error(status,reason,"email/code".equals(path)));
+            }
+            if(path.startsWith("android/watch/")&&(status==401||status==403))throw new AccessDenied(status);
+            if(path.startsWith("devices/")&&path.endsWith("/call")){
+                if(status==402&&"relay".equals(route)&&c.getErrorStream()!=null){
+                    try(BufferedReader in=new BufferedReader(new InputStreamReader(c.getErrorStream(),UTF_8))){
+                        String code=in.readLine();
+                        if("relay_pro_required".equals(code)||"relay_disabled".equals(code))throw new RelayDenied("relay_pro_required".equals(code));
+                    }
+                }
+                if(status==412)throw new UpgradeRequired();
+                if(file&&status==426)throw new IOException("请更新电脑端后再上传文件。");
+                if(status==504)throw new IOException("电脑未响应，请确认电脑端在线且已开启共享");
+                if(status==403||status==401)throw new AccessDenied(status);
+                if(status==503)throw new IOException("连接服务繁忙，稍后自动重试");
+            }
+            if(status/100!=2)throw new IOException(status==401?"登录信息无效，请检查邮箱和密码":"请求失败（"+status+"）");
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream out=new ByteArrayOutputStream()){
+                byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1){if(out.size()+n>12000000)throw new IOException("画面太大");out.write(buf,0,n);}
+                return out.size()==0?new JSONObject():new JSONObject(out.toString("UTF-8"));
+            }
+        }finally{if(preview!=null)preview.detach(c);c.disconnect();}
+    }
+    JSONObject handle(String op,JSONObject data)throws Exception{return handle(op,data,null);}
+    JSONObject handle(String op,JSONObject data,PreviewRequest preview)throws Exception{
+        if(op.equals("login")){token=post("login",data).getString("token");return new JSONObject();}
+        if(op.equals("pair")){
+            Uri u=Uri.parse(data.getString("link").trim());
+            if(!"sharkode".equals(u.getScheme())&&!"pulselink".equals(u.getScheme()))throw new IOException("请粘贴电脑端的配对链接");
+            String target=UUID.fromString(u.getQueryParameter("device")).toString();
+            byte[] key=Base64.decode(u.getFragment(),0);if(key.length!=32)throw new IOException("配对链接不完整");
+            String claim=u.getQueryParameter("claim");
+            if(claim!=null)post("enroll/claim",new JSONObject().put("device",target).put("secret",claim));
+            else if(!"active".equals(post("commerce/binding-state",new JSONObject().put("device",target)).optString("state")))throw new IOException("绑定码已失效，请在电脑端刷新后重试");
+            rpcLink=null;secret=key;device=target;return new JSONObject();
+        }
+        if(!op.equals("remote")||secret==null)throw new IOException("请先绑定电脑");
+        peer.Link direct=rpcLink;
+        if(direct!=null && data.length()==1){
+            boolean text=data.has("control")&&data.getJSONObject("control").getJSONObject("_0").getJSONObject("gesture").has("type");
+            boolean write=data.has("attachment")&&"write".equals(data.getJSONObject("attachment").getJSONObject("_0").optString("operation"));
+            if(text||write||data.has("windows")){
+                try{
+                    byte[] result=direct.exchange(new JSONObject().put("rpc",data).toString().getBytes(UTF_8),data.has("windows")?1800:10000);
+                    JSONObject reply=new JSONObject(new String(result,UTF_8));
+                    if(reply.has("rejected"))throw new Rejected(reply.getJSONObject("rejected").getString("_0"));
+                    return reply.getJSONObject("state").getJSONObject("_0");
+                }catch(Rejected denied){throw denied;}
+                catch(Exception lost){
+                    if(rpcLink==direct)rpcLink=null;
+                    if(text)throw new IOException("未收到文字回执，请先查看电脑，避免重复发送",lost);
+                }
+            }
+        }
+        String id=UUID.randomUUID().toString();
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        SecretKeySpec key=new SecretKeySpec(secret,"AES");
+        cipher.init(Cipher.ENCRYPT_MODE,key);
+        cipher.updateAAD((device+"/"+id+"/call").getBytes(UTF_8));
+        JSONObject call=new JSONObject().put("request",data).put("expires",System.currentTimeMillis()/1000.0+15);
+        if(data.has("videoWindow")){
+            call.put("relayAfter",data.remove("relayAfter"));
+            call.put("relayQuality",data.remove("relayQuality"));
+        }
+        byte[] iv=cipher.getIV(), enc=cipher.doFinal(call.toString().getBytes(UTF_8));
+        byte[] joined=Arrays.copyOf(iv,iv.length+enc.length);System.arraycopy(enc,0,joined,iv.length,enc.length);
+        // Swift serializes UUIDs uppercase. Legacy gateways match the wire ID exactly.
+        // AES-GCM associated data above and below must continue to use lowercase.
+        JSONObject reply=post("devices/"+device+"/call",new JSONObject().put("id",id.toUpperCase(Locale.ROOT)).put("data",Base64.encodeToString(joined,2)),data.has("attachment"),data.has("peerLease")?"direct":data.has("videoWindow")||data.has("window")||data.has("screen")?"relay":null,preview,data.has("videoWindow")?"pull":data.has("screen")||data.has("window")?"still":null);
+        if(!id.equalsIgnoreCase(reply.getString("id")))throw new IOException("回执不匹配");
+        byte[] raw=Base64.decode(reply.getString("data"),0);
+        cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,raw,0,12));cipher.updateAAD((device+"/"+id+"/reply").getBytes(UTF_8));
+        JSONObject result=new JSONObject(new String(cipher.doFinal(raw,12,raw.length-12),UTF_8));
+        if(result.has("rejected"))throw new Rejected(result.getJSONObject("rejected").getString("_0"));
+        return result.getJSONObject("state").getJSONObject("_0");
+    }
+}

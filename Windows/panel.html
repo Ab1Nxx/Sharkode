@@ -1,0 +1,125 @@
+<!doctype html><html lang="{{.Language}}"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sharkode</title>
+<link rel="icon" href="data:image/png;base64,{{.Mark}}"><style>
+*{box-sizing:border-box}html{color-scheme:light}body{margin:0;background:#f8f7f3;color:#191919;font:14px/1.5 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI",sans-serif}
+.sea{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;border:0;mix-blend-mode:multiply}
+main{isolation:isolate;position:relative;margin:auto;width:min(100%,620px);padding:24px;min-height:100vh;display:flex;flex-direction:column;gap:16px}
+header,.host-actions,.card,main>h2,main>p,main>form{border:1px solid #24221f23;border-radius:18px;background:#faf9f5f2;box-shadow:0 3px 16px #332e220a}
+header{display:flex;align-items:center;gap:5px;padding:12px 14px;min-width:0}.mark{width:30px;height:auto}.wordmark{width:min(110px,24vw)}.status{margin-left:auto;display:grid;text-align:right;line-height:1.4;min-width:0}.status strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}.presence{font-size:11px;color:#595955}.presence:before{content:"";display:inline-block;width:7px;height:7px;background:#858582;border-radius:50%;margin-right:5px}.presence[data-tone=ready]:before{background:#36764c}.presence[data-tone=waiting]:before{background:#ae752b}
+button,select,a{font:inherit;color:inherit}button,a{cursor:pointer}a{text-decoration:none}button,a.back,header a,.preference select{border:1px solid #17171522;border-radius:11px;background:#efeee9;padding:8px 12px}header a,.bubble .back{display:grid;place-items:center;width:36px;height:36px;padding:0;font-size:20px;line-height:1;margin-left:6px}
+.host-actions{margin-top:auto;padding:14px}.access,.power{width:100%;display:flex;align-items:center;font-weight:600;min-height:48px}.power{justify-content:center;border:1px solid #131313;color:white;background:#202020;border-radius:14px}.power:before{content:"";width:13px;height:13px;margin-right:9px;border:2px dashed currentColor;border-radius:3px}.access{justify-content:space-between;background:transparent;border:0;padding:6px 4px;margin-bottom:9px}.switch{background:#878783;border-radius:20px;width:38px;padding:3px;display:flex}.switch:after{content:"";background:white;width:16px;height:16px;border-radius:50%;box-shadow:0 1px 3px #0004}[aria-checked=true] .switch{background:#396e4c}[aria-checked=true] .switch:after{transform:translateX(16px)}
+.card{position:relative;margin:auto auto 0;width:min(100%,350px);padding:18px}.card~.host-actions{margin-top:0}.ticket-head,.foot{display:flex;align-items:center;gap:8px}.ticket-head{padding-right:35px;font-weight:600}.ticket-head .mark{width:22px}.ticket-head small{color:#63635d;font:11px monospace}.bubble .back{position:absolute;right:10px;top:10px}.qr{display:block;width:min(100%,216px);height:auto;margin:18px auto;background:white;border-radius:10px}.foot{justify-content:space-between;border-top:1px solid #21211e22;padding-top:10px;font-size:12px}.foot details{max-width:48%}code{display:block;overflow-wrap:anywhere;max-height:58px;overflow:auto}summary{cursor:pointer}
+main>h2,main>p,main>form{padding:14px 18px;margin:0}main>h2{font-size:18px}.foot details[open]{text-align:left}button:hover,a:hover{filter:brightness(.94)}:focus-visible{outline:2px solid #447dad;outline-offset:3px}
+@media(prefers-reduced-motion:no-preference){button,a,.switch:after{transition:transform .16s,filter .16s}button:active,a:active{transform:scale(.98)}.card{animation:rise .25s ease-out}@keyframes rise{from{transform:translateY(8px);opacity:.5}}}
+
+#release-notice{width:min(400px,91vw);border:1px solid #fff9;background:#faf9f5f5;color:inherit;padding:24px;border-radius:24px;box-shadow:0 18px 55px #1a18152e}
+#release-notice::backdrop{background:#28261f38;backdrop-filter:blur(6px)}
+#release-notice h3{font-size:20px;margin:0}#release-notice p{white-space:pre-wrap;overflow-wrap:anywhere}
+#release-notice progress{width:100%;accent-color:#191919}
+#release-notice footer{display:flex;justify-content:flex-end;gap:10px;margin-top:18px}
+#release-notice button:first-child{color:#242424;background:#e9e8e4}
+#release-notice button:last-child{background:#191919;color:white}
+body:has(.preferences) .sea{opacity:.13}
+.preferences{min-width:0}
+.segments{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:3px;gap:3px;border-radius:12px;background:#e5e4dfee}
+.segments label{position:relative;display:flex;cursor:pointer}
+.segments input{position:absolute;opacity:0;width:1px;height:1px}
+.segments span{flex:1;display:grid;place-items:center;padding:7px 4px;border-radius:9px;text-align:center;color:#595955;font-size:13px;overflow-wrap:anywhere}
+.segments label:hover span{background:#ffffff55}
+.segments :checked+span{background:#fff;color:#191919;box-shadow:0 1px 4px #332e221c;font-weight:600}
+.segments :focus-visible+span{outline:2px solid #447dad}
+.preferences>section{display:none}
+.preferences:has([value=general]:checked) .general,.preferences:has([value=connection]:checked) .connection,.preferences:has([value=account]:checked) .account{display:block}
+.preferences h2{margin:17px 7px 7px;font-size:13px;font-weight:600;color:#464640}
+.setting-label{display:flex;align-items:center;gap:9px;min-width:0;overflow-wrap:anywhere}
+.setting-label svg,.setting-label img{width:18px;height:18px;flex:none;opacity:.82}
+.setting-label svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linejoin:round;stroke-linecap:round}
+.preference-group{background:#faf9f5f5;border:1px solid #24221f23;border-radius:16px;padding:2px 16px}
+.preference{display:flex;min-height:47px;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:7px 0;overflow-wrap:anywhere}
+.preference+.preference{border-top:1px solid #24221f1c}
+.preference label{display:flex;align-items:center;justify-content:space-between;gap:8px;flex:1;min-width:0}
+.preference select{width:clamp(118px,32vw,156px);max-width:65%;padding:5px 6px;border-radius:8px;background:#fff;cursor:pointer}
+.preference button{padding:5px 12px;border-radius:8px;font-size:13px}
+.preference button:disabled,.preference select:disabled{opacity:.55;cursor:default}
+.preference .access{font:inherit;min-height:32px;margin:0;padding:0;gap:14px;text-align:left}
+.preference .switch{flex:none}
+.preference p,.version small,#update-result{flex-basis:100%;font-size:12px;color:#62625c;margin:0 0 4px;line-height:1.55}
+.version small{display:block;margin:2px 0 0 27px;font-variant-numeric:tabular-nums}
+#update-result:empty{display:none}
+.preference>p{padding-inline-start:27px}
+.preference .unlink{color:#a13434}
+.preference .unlink:hover{text-decoration:underline}
+#vpn{display:block}
+#vpn summary{display:flex;justify-content:space-between;align-items:center;min-height:32px;list-style:none}
+#vpn summary:after{content:"";width:7px;height:7px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);margin-right:6px}
+#vpn[open] summary:after{transform:rotate(45deg)}
+#vpn code,#vpn pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;background:#26251b09;border-radius:7px;padding:8px;margin:7px 0}
+#vpn p{margin:8px 0}
+@media(max-width:440px){main:has(.preferences){padding:12px;gap:12px}.preference-group{padding-inline:12px}.segments span{font-size:12px}.preference button:not(.access){padding-inline:8px}}
+</style><body>{{if .Animation}}<iframe class="sea" src="{{.Ocean}}" title="" aria-hidden="true" tabindex="-1" sandbox="allow-scripts"></iframe>{{end}}<main data-revision="{{.Revision}}" data-bound="{{if .User}}yes{{else}}no{{end}}">
+<header><img class="mark" src="data:image/png;base64,{{.Mark}}" alt=""><img class="wordmark" src="data:image/png;base64,{{.Wordmark}}" alt="Sharkode"><div class="status"><strong>{{.Computer}}</strong><span class="presence" data-tone="{{.Tone}}">{{.Status}}</span></div>
+{{if eq .View "settings"}}<a class="back" href="?page=home" aria-label="{{tr $.Language "返回"}}">‹</a>{{else}}<a href="?page=settings" aria-label="{{tr $.Language "设置"}}">⚙</a>{{end}}</header>
+{{if eq .View "forget"}}<h2>{{tr $.Language "退出账号并解除绑定？"}}</h2><p>{{tr .Language "退出 %@ 后，所有已配对的手机将无法连接这台电脑。" .User}}</p>{{if .Error}}<p role="alert">{{tr $.Language .Error}}</p>{{end}}<form method="post"><button name="action" value="forget">{{tr $.Language "退出并解绑"}}</button> <a href="?page=settings#account">{{tr $.Language "取消"}}</a></form>{{end}}
+{{if eq .View "code"}}
+{{if .Card}}<section class="card bubble"><a class="back" href="?page=home" aria-label="{{tr $.Language "返回"}}">×</a><div class="ticket-head"><img class="mark" src="data:image/png;base64,{{.Mark}}" alt="">{{tr $.Language "设备绑定码"}} <small>{{.CodeID}}</small></div><img class="qr" src="data:image/png;base64,{{.Card.QR}}" alt="{{tr $.Language "电脑绑定二维码"}}"><div class="foot"><span>{{if .User}}{{tr $.Language "用 Sharkode 扫描"}}{{else}}{{tr $.Language "扫码绑定后自动允许远程连接"}}{{end}}</span><details><summary>{{tr $.Language "配对链接"}}</summary><code>{{.Card.Link}}</code></details></div></section>{{end}}
+{{if .Error}}<p role="alert">{{tr $.Language .Error}}</p><form method="post"><button name="action" value="invite">{{tr $.Language "重新生成绑定码"}}</button></form>{{end}}
+{{if and (not .Card) (not .Error)}}<p role="status">{{tr $.Language "正在准备绑定码…"}}</p>{{end}}{{end}}{{if or (eq .View "unbound") (eq .View "home") (eq .View "") (eq .View "code")}}
+<section class="host-actions">{{if .User}}<form method="post"><input type="hidden" name="allow" value="{{if .Allowed}}false{{else}}true{{end}}"><button role="switch" aria-checked="{{.Allowed}}" class="access" name="action" value="toggle">{{tr $.Language "允许远程连接"}}<span class="switch" aria-hidden="true"></span></button></form>{{end}}
+{{if eq .View "code"}}<a class="power" href="?page=home">{{tr $.Language "返回"}}</a>{{else}}<form method="post"><button class="power" name="action" value="invite">{{tr $.Language "绑定设备"}}</button></form>{{end}}</section>{{end}}
+{{if eq .View "settings"}}
+<div class="preferences">
+<div class="segments" role="radiogroup" aria-label="{{tr $.Language "设置"}}">
+<label><input type="radio" name="tab" value="general" checked><span>{{tr $.Language "通用"}}</span></label>
+<label><input type="radio" name="tab" value="connection"><span>{{tr $.Language "连接与隐私"}}</span></label>
+<label><input type="radio" name="tab" value="account"><span>{{tr $.Language "账号与更新"}}</span></label>
+</div>
+<section class="general">
+<h2>{{tr $.Language "启动与运行"}}</h2>
+<div class="preference-group">
+<form method="post" class="preference"><input type="hidden" name="enabled" value="{{if .AutoStart}}false{{else}}true{{end}}"><button class="access" role="switch" aria-checked="{{.AutoStart}}" name="action" value="autostart"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9M6 5a9 9 0 1 0 12 0"/></svg><span>{{tr $.Language "开机自动启动"}}</span></span><span class="switch" aria-hidden="true"></span></button></form>
+<form method="post" class="preference"><input type="hidden" name="enabled" value="{{if .KeepRunning}}false{{else}}true{{end}}"><button class="access" role="switch" aria-checked="{{.KeepRunning}}" name="action" value="keep-running"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2ZM3 9h18M6 6.5h.1M9 6.5h.1"/></svg><span>{{tr $.Language "关闭窗口后继续运行"}}</span></span><span class="switch" aria-hidden="true"></span></button></form>
+{{if .User}}<form class="preference" method="post"><label><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16.5 12a4.5 4.5 0 1 1-9 0 4.5 4.5 0 1 1 9 0M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.5 1.5M17.5 17.5 19 19M5 19l1.5-1.5M17.5 6.5 19 5"/></svg><span>{{tr $.Language "保持唤醒"}}</span></span> <select name="mode"><option value="system" {{if eq .Wake "system"}}selected{{end}}>{{tr $.Language "按系统设置"}}</option><option value="ac" {{if eq .Wake "ac"}}selected{{end}}>{{tr $.Language "仅接电源"}}</option><option value="always" {{if eq .Wake "always"}}selected{{end}}>{{tr $.Language "始终"}}</option></select></label> <button name="action" value="wake">{{tr $.Language "应用"}}</button><p>{{tr $.Language "此处管理空闲息屏。要合盖继续连接，请在 Windows 电源选项的“选择关闭盖子的功能”中，将对应供电方式设为“不采取任何操作”。"}}</p></form>{{end}}
+</div>
+<h2>{{tr $.Language "个性化"}}</h2>
+<div class="preference-group">
+<form method="post" class="preference"><label><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M3 12h18M12 2.5C6.5 6 6.5 18 12 21.5 17.5 18 17.5 6 12 2.5"/></svg><span>{{tr $.Language "语言"}}</span></span> <select name="language">{{range .Languages}}<option lang="{{.Code}}" value="{{.Code}}" {{if eq $.Language .Code}}selected{{end}}>{{.Name}}</option>{{end}}</select></label> <button name="action" value="language">{{tr $.Language "应用"}}</button></form>
+<form method="post" class="preference"><button class="access" role="switch" aria-checked="{{.Animation}}" name="action" value="animation"><span class="setting-label"><img src="data:image/png;base64,{{$.Mark}}" alt=""><span>{{tr $.Language "鲨鱼动画"}}</span></span><span class="switch" aria-hidden="true"></span></button></form>
+</div>
+</section>
+<section class="connection">
+{{if and .User .Allowed}}
+<h2>{{tr $.Language "连接设置"}}</h2>
+<form method="post" class="preference"><input type="hidden" name="enabled" value="{{if .TemporaryMapping}}false{{else}}true{{end}}"><button class="access" role="switch" aria-checked="{{.TemporaryMapping}}" name="action" value="temporary-mapping"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c6 5 6 13 0 18-6-5-6-13 0-18"/></svg><span>{{tr $.Language "允许临时端口映射"}}</span></span><span class="switch" aria-hidden="true"></span></button></form>
+<p>{{tr $.Language "重试直连时可向路由器申请一个临时 UDP 端口，停止共享时释放。请在不信任的网络上关闭此选项。"}}</p>
+{{end}}
+<h2>{{tr $.Language "隐私屏"}}</h2>
+<div class="preference-group">
+{{if .User}}<form method="post" class="preference"><input type="hidden" name="enabled" value="{{if .Privacy.Allowed}}false{{else}}true{{end}}"><button class="access" role="switch" aria-checked="{{.Privacy.Allowed}}" name="action" value="privacy"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3l18 18M9 5.5a10 10 0 0 1 3-.5c6 0 10 7 10 7a21 21 0 0 1-3 3.8M6 7C3.5 9 2 12 2 12s4 7 10 7a10 10 0 0 0 5-1.5M10 10a3 3 0 0 0 4 4"/></svg><span>{{tr $.Language "允许手机开启隐私屏"}}</span></span><span class="switch" aria-hidden="true"></span></button></form>
+<form method="post" class="preference" id="privacy-keys" data-active="{{.Privacy.Active}}">
+<label><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V7q0-2 2-2ZM6 9h.1M10 9h.1M14 9h.1M18 9h.1M6 12h.1M10 12h.1M14 12h.1M18 12h.1M8 15h8"/></svg><span>{{tr $.Language "隐私屏退出键"}}</span></span> <select name="shortcut" {{if .Privacy.Active}}disabled{{end}}>{{range .ExitKeys}}<option value="{{.}}" {{if eq $.Privacy.ExitKey .}}selected{{end}}>{{.}}</option>{{end}}</select></label>
+<button name="action" value="privacy-exit-key" {{if .Privacy.Active}}disabled{{end}}>{{tr $.Language "应用"}}</button>
+<p>{{tr $.Language "按退出键关闭隐私屏，本次共享不再允许手机开启。键鼠仍可使用。"}}{{if ne .Privacy.ExitKey "Esc"}} {{tr $.Language "长按 Esc 2 秒也可退出。"}}{{end}}</p>
+</form>{{else}}<div class="preference">{{tr $.Language "请先绑定电脑。"}}</div>{{end}}
+</div>
+<h2>{{tr $.Language "连接设置"}}</h2>
+<div class="preference-group">
+<details id="vpn" class="preference"><summary><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 5a2 2 0 1 1 4 0 2 2 0 0 1-4 0ZM2 18a2 2 0 1 1 4 0 2 2 0 0 1-4 0ZM18 18a2 2 0 1 1 4 0 2 2 0 0 1-4 0ZM5 16l6-9m2 0 6 9M6 18h12"/></svg><span>{{tr $.Language "VPN 分流助手"}}</span></span></summary><p>在 VPN 的按应用分流中，将此程序设为直连。</p><code id="vpn-exe"></code><p>支持规则列表的客户端可复制域名和物理网卡 IPv4 网段，放在全局规则前。点对点连接也可能经过 VPN。</p><pre id="vpn-rules"></pre><button type="button" id="vpn-copy" disabled>复制直连规则</button> <button type="button" id="vpn-test">测试连接</button><p role="status" id="vpn-result">请在手机观看画面时测试，以确认实际传输方式。</p></details>
+</div>
+</section>
+<section class="account">
+<h2>{{tr $.Language "当前账号"}}</h2>
+<div class="preference-group">
+{{if .User}}
+<div class="preference username"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5.5 19a7 5 0 0 1 13 0"/></svg><span>{{.User}}</span></span></div>
+<div class="preference"><a class="unlink" href="?page=forget"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4H5q-2 0-2 2v12q0 2 2 2h6M10 12h11m-4-4 4 4-4 4"/></svg><span>{{tr $.Language "退出并解除绑定"}}</span></span></a></div>
+{{else}}
+<form method="post" class="preference"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M15 9a3 3 0 1 1-6 0 3 3 0 1 1 6 0M5.5 19a7 5 0 0 1 13 0"/></svg><span>{{tr $.Language "未绑定"}}</span></span><button name="action" value="invite">{{tr $.Language "绑定设备"}}</button></form>
+{{end}}
+</div>
+<h2>{{tr $.Language "软件更新"}}</h2>
+<div class="preference-group">
+<div class="preference version"><span><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M21 20v-6h-6M3.5 10a9 9 0 0 1 16-3M20.5 14a9 9 0 0 1-16 3"/></svg><span>{{tr $.Language "当前版本"}}</span></span><small>{{.Version}}</small></span> <button type="button" id="manual-update" data-current="{{tr $.Language "已是最新版本"}}" data-error="{{tr $.Language "无法检查更新，请稍后重试"}}">{{tr $.Language "检查更新"}}</button> <span role="status" id="update-result"></span></div>
+</div>
+</section>
+</div>
+{{end}}
+</main><script src="{{.Script}}" defer></script></html>

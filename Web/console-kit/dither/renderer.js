@@ -1,0 +1,15 @@
+import {defaults,normalize,palettes} from './config.js';
+import {vertexShader,fragmentShader} from './shaders.js';
+/** Canvas/WebGL renderer: no document/window access, used by HTML, Vue and React. */
+export function createDitherRenderer(canvas,options={}){
+ const gl=canvas.getContext('webgl',{alpha:false,antialias:false,preserveDrawingBuffer:true,powerPreference:'low-power'});
+ if(!gl)throw new Error('当前环境没有可用的 WebGL，请启用硬件加速或更换浏览器。');
+ function compile(type,source){const shader=gl.createShader(type);gl.shaderSource(shader,source);gl.compileShader(shader);if(!gl.getShaderParameter(shader,gl.COMPILE_STATUS)){const log=gl.getShaderInfoLog(shader);gl.deleteShader(shader);throw new Error(log)}return shader}
+ const vs=compile(gl.VERTEX_SHADER,vertexShader),fs=compile(gl.FRAGMENT_SHADER,fragmentShader),program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error(gl.getProgramInfoLog(program));gl.useProgram(program);
+ const buffer=gl.createBuffer();gl.bindBuffer(gl.ARRAY_BUFFER,buffer);gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,-1,1,1,-1,1,1]),gl.STATIC_DRAW);const position=gl.getAttribLocation(program,'position');gl.enableVertexAttribArray(position);gl.vertexAttribPointer(position,2,gl.FLOAT,false,0,0);
+ const uniforms={};for(const name of ['resolution','time','cell','contrast','fieldScale','levels','amount','pattern','phase','comparison','darkColor','midColor','lightColor'])uniforms[name]=gl.getUniformLocation(program,name);
+ let params=normalize({...defaults,...options}),cssWidth=1,cssHeight=1,dpr=1,destroyed=false,compare=false,phase=Number(options.phase)||0;
+ function resize(width,height,pixelRatio=1){cssWidth=Math.max(1,width);cssHeight=Math.max(1,height);dpr=Math.min(1.5,Math.max(1,pixelRatio),Math.sqrt(1300000/(cssWidth*cssHeight)));canvas.width=Math.max(1,Math.round(cssWidth*dpr));canvas.height=Math.max(1,Math.round(cssHeight*dpr));gl.viewport(0,0,canvas.width,canvas.height)}
+ function render(elapsed=0){if(destroyed||gl.isContextLost())return;gl.useProgram(program);gl.uniform2f(uniforms.resolution,canvas.width,canvas.height);const palette=palettes[params.palette];for(const [name,value]of Object.entries({time:elapsed,cell:params.size*dpr,contrast:params.contrast,fieldScale:params.scale,levels:params.levels,amount:params.amount,pattern:['ordered','dots','grain'].indexOf(params.pattern),phase,comparison:compare?1:0}))gl.uniform1f(uniforms[name],value);gl.uniform3fv(uniforms.darkColor,palette.dark);gl.uniform3fv(uniforms.midColor,palette.mid);gl.uniform3fv(uniforms.lightColor,palette.light);gl.drawArrays(gl.TRIANGLES,0,6)}
+ return{resize,render,setOptions(next){params=normalize({...params,...next})},setComparison(value){compare=!!value},getOptions(){return{...params}},destroy(){if(destroyed)return;destroyed=true;if(gl.isBuffer(buffer))gl.deleteBuffer(buffer);if(gl.isProgram(program))gl.deleteProgram(program);if(gl.isShader(vs))gl.deleteShader(vs);if(gl.isShader(fs))gl.deleteShader(fs)}};
+}
