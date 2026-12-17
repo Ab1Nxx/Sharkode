@@ -145,7 +145,7 @@ open PulseLink.xcodeproj
 
 <a id="android"></a>
 
-### Android
+### Android 客户端
 
 准备 JDK 21、Android SDK 35、Build Tools 35.0.0、NDK r27c 和本地调试 keystore。设置 `ANDROID_HOME` 与 `ANDROID_NDK_HOME` 后，按 [Peer 模块](Peer/go.mod) 锁定的版本安装工具。
 
@@ -161,7 +161,7 @@ bash Android/build-preview.sh
 
 <a id="windows"></a>
 
-### Windows
+### Windows 客户端
 
 ```sh
 mkdir -p build
@@ -245,7 +245,7 @@ git grep -n -E 'example[.]invalid|gateway.*example.*invalid|192[.]0[.]2[.]45|REP
 
 <a id="english"></a>
 
-## English
+## English guide
 
 [中文](#zh) · [Website](https://sharkode.cn/) · [Quick start](#en-start) · [Build](#en-build) · [Self-host](#en-configure)
 
@@ -377,7 +377,7 @@ For physical devices, configure your own development team, identifiers and capab
 
 <a id="en-android"></a>
 
-### Android
+### Android client
 
 Prepare JDK 21, Android SDK 35, Build Tools 35.0.0, NDK r27c and a local debug keystore. Set `ANDROID_HOME` and `ANDROID_NDK_HOME`. Install the tool versions pinned by the [Peer module](Peer/go.mod).
 
@@ -393,7 +393,7 @@ Find the arm64 debug APK in `build/android-preview/`. This repository includes t
 
 <a id="en-windows"></a>
 
-### Windows
+### Windows client
 
 ```sh
 mkdir -p build
@@ -434,7 +434,7 @@ This snapshot excludes official accounts, user data, production credentials and 
 
 <a id="en-credits"></a>
 
-## Credits
+## Open source credits
 
 [中文](#credits) · [English menu ↑](#english)
 
