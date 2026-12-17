@@ -9,7 +9,8 @@
   <a href="#start">快速开始</a>　·　
   <a href="#build">客户端构建</a>　·　
   <a href="#source">源码地图</a>　·　
-  <a href="#credits">致谢</a>
+  <a href="#credits">致谢</a>　·　
+  <a href="#contact">联系作者</a>
 </p>
 
 # Sharkode Community
@@ -20,7 +21,7 @@
 
 **Sharkode 让你用手机或平板，接手 Mac 和 Windows 上正在进行的工作。** AI 工具、代码和会话留在电脑上，手机负责看画面、发指令和接收进展。
 
-> **社区源码预览** · 可在本地编译和测试。服务地址与签名配置已替换为占位符，完整远控需要[配置自己的环境](#configure)。项目整体许可证尚未选定。
+> **仅限个人非商业使用** · 允许自行编译、修改和部署自用。商用须事先取得[书面授权](LICENSE.md)。服务地址与签名配置已替换为占位符，完整远控需要[配置自己的环境](#configure)。
 
 <a id="experience"></a>
 
@@ -185,10 +186,18 @@ git grep -n -E 'example[.]invalid|gateway.*example.*invalid|192[.]0[.]2[.]45|REP
 | [Sparkle](https://github.com/sparkle-project/Sparkle) | macOS 应用更新。[许可文件](ThirdParty/Sparkle-LICENSE) |
 | [Apache ECharts](https://github.com/apache/echarts) · [Tom Select](https://github.com/orchidjs/tom-select) | 管理后台的趋势图和筛选控件。[第三方资源与许可](Web/console-kit/vendor/) |
 
-## 授权与反馈
+<a id="contact"></a>
 
-第三方代码和素材按各自许可使用。Sharkode 自有代码、品牌名称和标识尚未对外授予开源许可。
+## 联系作者
 
-反馈连接问题时，请附上两端版本、网络类型、是否出现首帧及复现步骤。请先遮挡账号、配对码、令牌和私人窗口内容。
+[![给 TYRO 写信 · chtyro@icloud.com](docs/images/contact.png)](mailto:chtyro@icloud.com)
 
-[查看变更记录](CHANGELOG.md)　·　[回到顶部 ↑](#top)
+**TYRO**　·　[chtyro@icloud.com](mailto:chtyro@icloud.com)　·　[个人使用与商业授权](LICENSE.md)
+
+反馈连接问题时，请附上两端版本、网络类型和复现步骤。截图请先遮挡账号、配对码、令牌及私人窗口内容。
+
+## GitHub Stars
+
+[![Sharkode 在 GitHub 上的 Star 记录，点击查看当前数量](docs/images/stars.png)](https://github.com/challmy/Sharkode/stargazers)
+
+[查看最新 Star 数](https://github.com/challmy/Sharkode/stargazers)　·　[查看变更记录](CHANGELOG.md)　·　[回到顶部 ↑](#top)
