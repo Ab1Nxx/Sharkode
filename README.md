@@ -3,10 +3,16 @@
 ![Sharkode Community · 让你千里外的声音拥有一双手](docs/images/cover.png)
 
 <p align="center">
+  <strong><a href="https://sharkode.cn/">访问官网 ↗</a></strong>　·　
+  <a href="#start">快速开始</a>　·　
+  <a href="README.en.md">English</a>　·　
+  <a href="CONTRIBUTING.md">参与项目</a>
+</p>
+
+<p align="center">
   <a href="#experience">使用场景</a>　·　
   <a href="#architecture">系统架构</a>　·　
   <a href="#first-frame">连接过程</a>　·　
-  <a href="#start">快速开始</a>　·　
   <a href="#build">客户端构建</a>　·　
   <a href="#source">源码地图</a>　·　
   <a href="#credits">致谢</a>　·　
@@ -17,9 +23,7 @@
 
 源码仓库　[GitHub](https://github.com/challmy/Sharkode)　·　[Gitee 码云](https://gitee.com/tyro-ch/sharkode-community)
 
-电脑上的 AI 写到一半，停下来等你确认。你在手机上点开提醒，回到原来的窗口，看完前面的对话，按住说一句「保留旧接口，先跑一遍测试」。松手校对，确认发送。电脑继续执行，你可以收起手机。
-
-**Sharkode 让你用手机或平板，接手 Mac 和 Windows 上正在进行的工作。** AI 工具、代码和会话留在电脑上，手机负责看画面、发指令和接收进展。
+**用手机接手 Mac 和 Windows 上的 AI 编程任务。** Codex 或 Cursor 停下来等你确认时，点开提醒，回到原来的窗口。按住说一句「保留旧接口，先跑一遍测试」，松手校对后发送。代码和会话都留在电脑上。
 
 > **仅限个人非商业使用** · 允许自行编译、修改和部署自用。商用须事先取得[书面授权](LICENSE.md)。服务地址与签名配置已替换为占位符，完整远控需要[配置自己的环境](#configure)。
 
@@ -67,7 +71,17 @@
 
 ## 快速开始
 
-只想先看看项目能不能跑起来？准备 **Go 1.26.2**，在仓库根目录启动一个使用临时数据目录的本地网关。
+直接体验产品，请到 [Sharkode 官网](https://sharkode.cn/)。想研究连接逻辑，准备 **Go 1.26.2**，克隆仓库后运行两项测试，无需手机或账号。
+
+```sh
+git clone https://github.com/challmy/Sharkode.git
+cd Sharkode
+(cd Peer && go test -count=1 -v -run '^TestConnection(Progress|Kinds)$' .)
+```
+
+看到 `PASS` 表示连接进度与线路分类测试通过。国内也可以从 [Gitee](https://gitee.com/tyro-ch/sharkode-community) 克隆。
+
+接下来，在仓库根目录启动使用临时数据目录的本地网关。
 
 ```sh
 cd Cloud
@@ -196,8 +210,10 @@ git grep -n -E 'example[.]invalid|gateway.*example.*invalid|192[.]0[.]2[.]45|REP
 
 反馈连接问题时，请附上两端版本、网络类型和复现步骤。截图请先遮挡账号、配对码、令牌及私人窗口内容。
 
-## GitHub Stars
+## 参与项目
 
-[![Sharkode 在 GitHub 上的 Star 记录，点击查看当前数量](docs/images/stars.png)](https://github.com/challmy/Sharkode/stargazers)
+[![GitHub Stars](https://img.shields.io/github/stars/challmy/Sharkode?style=flat-square&color=c53816&label=GitHub%20Stars)](https://github.com/challmy/Sharkode/stargazers)
 
-[查看最新 Star 数](https://github.com/challmy/Sharkode/stargazers)　·　[查看变更记录](CHANGELOG.md)　·　[回到顶部 ↑](#top)
+如果 Sharkode 帮你在离开电脑后完成了一件事，欢迎点个 Star，也欢迎告诉我们你用它做了什么。
+
+[反馈问题](https://github.com/challmy/Sharkode/issues/new/choose)　·　[参与指南](CONTRIBUTING.md)　·　[变更记录](CHANGELOG.md)　·　[回到顶部 ↑](#top)
