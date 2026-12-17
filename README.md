@@ -14,6 +14,8 @@
 
 # Sharkode Community
 
+源码仓库　[GitHub](https://github.com/challmy/Sharkode)　·　[Gitee 码云](https://gitee.com/tyro-ch/sharkode-community)
+
 电脑上的 AI 写到一半，停下来等你确认。你在手机上点开提醒，回到原来的窗口，看完前面的对话，按住说一句「保留旧接口，先跑一遍测试」。松手校对，确认发送。电脑继续执行，你可以收起手机。
 
 **Sharkode 让你用手机或平板，接手 Mac 和 Windows 上正在进行的工作。** AI 工具、代码和会话留在电脑上，手机负责看画面、发指令和接收进展。
