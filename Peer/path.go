@@ -61,6 +61,7 @@ func (m *pathSample) observe(p ice.CandidatePath, active bool, now time.Time) {
 		}
 		m.seen = p.Responses
 		m.samples++
+		m.attempts = 0 // A fresh round trip restores the unverified-path budget.
 		m.misses = 0
 		m.awaiting = false
 	} else if (active && p.Age >= 1200*time.Millisecond) || (m.awaiting && now.Sub(m.lastProbe) >= 900*time.Millisecond) {
@@ -260,7 +261,7 @@ func (p *pathPlanner) probes(now time.Time, current uint64, paths []ice.Candidat
 	probes := make([]uint64, 0, budget)
 	for len(probes) < budget {
 		var next uint64
-		var priority bool
+		var priority, valid bool
 		for _, v := range paths {
 			if v.ID == current {
 				continue
@@ -283,7 +284,7 @@ func (p *pathPlanner) probes(now time.Time, current uint64, paths []ice.Candidat
 			}
 			proven := recovering && v.Valid && m.misses < 2
 			if next == 0 || (proven && !priority) || (proven == priority && m.lastProbe.Before(p.paths[next].lastProbe)) {
-				next, priority = v.ID, proven
+				next, priority, valid = v.ID, proven, v.Valid
 			}
 		}
 		if next == 0 {
@@ -292,7 +293,9 @@ func (p *pathPlanner) probes(now time.Time, current uint64, paths []ice.Candidat
 		m := p.paths[next]
 		m.lastProbe = now
 		m.awaiting = true
-		m.attempts++
+		if !valid {
+			m.attempts++
+		}
 		probes = append(probes, next)
 	}
 	return probes

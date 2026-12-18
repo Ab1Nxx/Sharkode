@@ -22,8 +22,8 @@ var mapping struct {
 }
 
 type portSession struct {
-	grant  uint64
-	once   sync.Once
+	grant uint64
+
 	ctx    context.Context
 	cancel context.CancelFunc
 }
@@ -166,24 +166,26 @@ func (r *routeNet) BeginMapping(local, server *net.UDPAddr) func(*net.UDPAddr, <
 	if !routerLocal(ip, router) {
 		return nil
 	}
-	var verify func(*net.UDPAddr, <-chan struct{})
-	s.once.Do(func() {
-		if !s.reserve() {
-			return
-		}
-		m := mappingRequest{local: netip.AddrPortFrom(ip, uint16(local.Port))}
-		if _, e := rand.Read(m.nonce[:]); e != nil {
-			s.release()
-			return
-		}
-		c, e := net.DialUDP("udp4", &net.UDPAddr{IP: ip.AsSlice()}, &net.UDPAddr{IP: router.AsSlice(), Port: 5351})
-		if e != nil {
-			s.release()
-			return
-		}
-		verify = s.begin(m, c)
-	})
-	return verify
+	// reserve serializes setup and the entire lease. Every failed setup
+	// releases the slot so a later candidate can retry on this same session.
+	return s.startMapping(netip.AddrPortFrom(ip, uint16(local.Port)), router, net.DialUDP)
+}
+func (s *portSession) startMapping(local netip.AddrPort, router netip.Addr, dial func(string, *net.UDPAddr, *net.UDPAddr) (*net.UDPConn, error)) func(*net.UDPAddr, <-chan struct{}) {
+	ip := local.Addr()
+	if !s.reserve() {
+		return nil
+	}
+	m := mappingRequest{local: local}
+	if _, e := rand.Read(m.nonce[:]); e != nil {
+		s.release()
+		return nil
+	}
+	c, e := dial("udp4", &net.UDPAddr{IP: ip.AsSlice()}, &net.UDPAddr{IP: router.AsSlice(), Port: 5351})
+	if e != nil {
+		s.release()
+		return nil
+	}
+	return s.begin(m, c)
 }
 func (s *portSession) begin(m mappingRequest, c net.Conn) func(*net.UDPAddr, <-chan struct{}) {
 	mapped, ttl, e := m.request(c)

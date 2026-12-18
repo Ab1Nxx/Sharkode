@@ -224,11 +224,83 @@ final class PreviewPublisher {
     }
 }
 
+// One deadline covers both the WebSocket write and its receipt. Async sends
+// can stall while incoming video stays healthy, so the media watchdog alone
+// cannot release input waiters. Never replay a command of uncertain outcome.
+@MainActor
+final class RelayInputQueue {
+    private final class Entry {
+        let continuation: CheckedContinuation<Void, Error>
+        var writer: Task<Void, Never>?
+        var timer: Task<Void, Never>?
+        init(_ continuation: CheckedContinuation<Void, Error>) { self.continuation = continuation }
+    }
+    private var entries: [UUID: Entry] = [:]
+    private let closeWire: () -> Void
+    private var closed = false
+
+    init(close: @escaping () -> Void) { closeWire = close }
+
+    func send(_ id: UUID, awaitReceipt: Bool, timeout: Duration = .seconds(3),
+              write: @escaping @MainActor () async throws -> Void) async throws {
+        try Task.checkCancellation()
+        guard !closed, entries[id] == nil else { throw LinkError("实时连接不可用。") }
+        let deadline = ContinuousClock.now + timeout
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                let entry = Entry(continuation)
+                entries[id] = entry
+                entry.timer = Task {
+                    do { try await Task.sleep(until: deadline, clock: .continuous) }
+                    catch { return }
+                    abort(id, LinkError("电脑未及时确认操作，请查看当前画面。"))
+                }
+                entry.writer = Task {
+                    do {
+                        try Task.checkCancellation()
+                        try await write()
+                        guard let pending = entries[id], !Task.isCancelled else { return }
+                        pending.writer = nil
+                        if !awaitReceipt { finish(id) }
+                    } catch {
+                        if !Task.isCancelled { close(error) }
+                    }
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.abort(id, CancellationError()) }
+        }
+    }
+
+    private func abort(_ id: UUID, _ error: Error) {
+        guard let entry = entries[id] else { return }
+        // Interrupt an outstanding socket write. A late receipt alone does
+        // not require tearing down an otherwise healthy video stream.
+        if entry.writer != nil { close(error) }
+        else { finish(id, error) }
+    }
+
+    func finish(_ id: UUID, _ error: Error? = nil) {
+        guard let entry = entries.removeValue(forKey: id) else { return }
+        entry.timer?.cancel()
+        entry.writer?.cancel()
+        if let error { entry.continuation.resume(throwing: error) }
+        else { entry.continuation.resume() }
+    }
+
+    func close(_ error: Error = LinkError("实时连接已断开。")) {
+        guard !closed else { return }
+        closed = true
+        closeWire()
+        for id in Array(entries.keys) { finish(id, error) }
+    }
+}
+
 @MainActor
 final class PreviewViewer {
     private static var viewers = [UUID: PreviewViewer]()
     private let channel: PreviewWire
-    private var pending: [UUID: CheckedContinuation<Void, Error>] = [:]
+    private lazy var inputs = RelayInputQueue { [channel] in channel.close() }
     private var prefix: [DesktopFrame] = []
     private var pendingMoves = Set<UUID>()
     private var lastMedia = ContinuousClock.now
@@ -241,27 +313,18 @@ final class PreviewViewer {
         if case .padRelative = action.gesture, !viewer.relativeInput { return false }
         if (action.gesture.isPointerMotion || action.gesture.isContinuousDelta), viewer.pendingMoves.count < 3 {
             viewer.pendingMoves.insert(action.id)
-            do {try await viewer.channel.send(.input(action))}
+            do {
+                try await viewer.inputs.send(action.id, awaitReceipt: false) { [channel = viewer.channel] in
+                    try await channel.send(.input(action))
+                }
+            }
             catch {viewer.pendingMoves.remove(action.id);throw error}
             return true
         }
-        try await viewer.sendInput(action)
-        return true
-    }
-
-    private func sendInput(_ action: DesktopAction) async throws {
-        try await withCheckedThrowingContinuation { continuation in
-            pending[action.id] = continuation
-            Task {
-                do {
-                    try await channel.send(.input(action))
-                    try await Task.sleep(for: .seconds(3))
-                    if let wait = pending.removeValue(forKey:action.id) {
-                        wait.resume(throwing:LinkError("电脑未及时确认操作，请查看当前画面。"))
-                    }
-                } catch { channel.close() }
-            }
+        try await viewer.inputs.send(action.id, awaitReceipt: true) { [channel = viewer.channel] in
+            try await channel.send(.input(action))
         }
+        return true
     }
 
     init(account: CloudAccount, pairing: Pairing, session: UUID) throws {
@@ -278,16 +341,15 @@ final class PreviewViewer {
         }
     }
     #endif
-    func close() { channel.close() }
+    func close() { inputs.close() }
 
     func consume(_ yield: (Snapshot) async throws -> Void) async throws {
         guard let device = channel.pairing.device else { return }
         Self.viewers[device] = self
         defer {
-            channel.close()
+            inputs.close()
             if Self.viewers[device] === self { Self.viewers[device] = nil }
-            for wait in pending.values { wait.resume(throwing: LinkError("实时连接已断开。")) }
-            pending.removeAll(); pendingMoves.removeAll()
+            pendingMoves.removeAll()
         }
         // A socket can still receive receipts after its video publisher has stalled.
         lastMedia = .now
@@ -340,10 +402,7 @@ final class PreviewViewer {
                         if error != nil { displayedIDs.removeAll(); recentIDs.removeAll() }
                         continue
                     }
-                    if let continuation = pending.removeValue(forKey: id) {
-                        if let error { continuation.resume(throwing: LinkError(error)) }
-                        else { continuation.resume() }
-                    }
+                    inputs.finish(id, error.map { LinkError($0) })
                 default: throw LinkError("实时画面格式无效。")
                 }
             }

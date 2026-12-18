@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 type inputLink interface {
@@ -22,15 +23,45 @@ type inputLane struct {
 // gestures outstanding, matching iOS. Discrete events still await their own ack.
 func (l *inputLane) confirm() (receipt, string, error) {
 	want := l.pending[0]
-	buf, err := l.link.ReadInput(3500)
-	if err != nil {
-		return want, "", err
-	}
+	// The lane is ordered. Skip stale receipts without extending the original
+	// deadline. A later matching ID supersedes lost deltas, never replay input.
+	deadline := time.Now().Add(3500 * time.Millisecond)
+	var buf []byte
 	var ack struct{ ID, Reason string }
-	if json.Unmarshal(buf, &ack) != nil || !strings.EqualFold(ack.ID, want.id) {
-		return want, "", errors.New("电脑未确认操作结果")
+	for {
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			l.pending = nil
+			return want, "", errors.New("电脑未确认操作结果")
+		}
+		var err error
+		buf, err = l.link.ReadInput(int((remaining + time.Millisecond - 1) / time.Millisecond))
+		if err != nil {
+			l.pending = nil
+			return want, "", err
+		}
+		if len(buf) == 1 && buf[0] == 0 {
+			l.pending = nil
+			return want, "", errors.New("电脑未确认操作结果")
+		}
+		ack.ID, ack.Reason = "", ""
+		if json.Unmarshal(buf, &ack) != nil || ack.ID == "" {
+			continue
+		}
+		match := -1
+		for i, r := range l.pending {
+			if strings.EqualFold(ack.ID, r.id) {
+				match = i
+				break
+			}
+		}
+		if match < 0 {
+			continue
+		}
+		want = l.pending[match]
+		l.pending = l.pending[match+1:]
+		break
 	}
-	l.pending = l.pending[1:]
 	return want, ack.Reason, nil
 }
 func (l *inputLane) send(b json.RawMessage) (any, error) {

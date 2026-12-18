@@ -110,7 +110,7 @@ public class Main extends Activity {
         if(isDestroyed()||video.isShutdown())return;
         main.removeCallbacks(resumeRoute);
         retainedEpoch=-1;
-        if(paused){video.execute(direct::close);return;}
+        if(paused){route.settle();video.execute(direct::close);return;}
         if(watching()&&direct.canHandover(host)){
             retainedEpoch=generation;
             networkChangedAt=SystemClock.elapsedRealtime();
@@ -929,6 +929,6 @@ public class Main extends Activity {
         if(ocean!=null)ocean.onPause();
     }
     protected void onResume(){super.onResume();if(refreshAlertCheck!=null)refreshAlertCheck.run();releases.resume(releaseBuild);if(!releases.required)resumeRemote();}
-    void resumeRemote(){main.removeCallbacks(expireBackground);if(checkout!=null)checkout.resume();if(refreshMembership!=null)refreshMembership.run();if(!email.isEmpty()){TaskAlerts.resume(this);if(stage!=null)stage.glyphs();}resuming=paused;paused=false;if(ocean!=null&&ocean.getVisibility()==View.VISIBLE)ocean.onResume();if(paired)start();resuming=false;}
+    void resumeRemote(){main.removeCallbacks(expireBackground);if(checkout!=null)checkout.resume();if(refreshMembership!=null)refreshMembership.run();if(!email.isEmpty()){TaskAlerts.resume(this);if(stage!=null)stage.glyphs();}resuming=paused;if(resuming)route.settle();paused=false;if(ocean!=null&&ocean.getVisibility()==View.VISIBLE)ocean.onResume();if(paired)start();resuming=false;}
     protected void onDestroy(){main.removeCallbacks(expireBackground);sky.close();releases.close();if(observingNetwork)getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(routeChange);privacyScreen.close();main.removeCallbacks(resumeRoute);invalidatePreview();network.shutdownNow();inputLane.shutdown();video.execute(()->{avc.close();direct.close();});video.shutdown();super.onDestroy();}
 }

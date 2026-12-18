@@ -16,6 +16,7 @@ type pictureWatch struct {
 	link          *Link
 	mu            sync.Mutex
 	timer         *time.Timer
+	refreshTimer  *time.Timer
 	due           time.Time
 	gap           bool
 	nackSupported bool
@@ -104,7 +105,62 @@ func (w *pictureWatch) observe(order *videoPacketOrder, partial bool, missing []
 	}
 }
 
+// Packet completeness alone does not restore the decoder reference chain.
+// Keep one independent refresh timer until a keyframe actually enters the queue.
+func (w *pictureWatch) lostSync() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.refreshTimer != nil {
+		return
+	}
+	w.retryRefresh(0)
+}
+func (w *pictureWatch) retryRefresh(delay time.Duration) {
+	var t *time.Timer
+	t = time.AfterFunc(delay, func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if w.refreshTimer != t {
+			return
+		}
+		select {
+		case <-w.link.done:
+			w.refreshTimer = nil
+			return
+		default:
+		}
+		if w.link.CaptureFailed() {
+			w.refreshTimer = nil
+			return
+		}
+		if age := w.link.ago(&w.link.wire.lastRefresh); age >= 0 && age < 250 {
+			t.Reset(time.Duration(250-age) * time.Millisecond)
+			return
+		}
+		w.mu.Unlock()
+		sent := w.link.RequestRefresh()
+		w.mu.Lock()
+		if w.refreshTimer != t {
+			return
+		}
+		if sent {
+			t.Reset(time.Second)
+		} else {
+			t.Reset(250 * time.Millisecond)
+		}
+	})
+	w.refreshTimer = t
+}
+func (w *pictureWatch) recovered() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.refreshTimer != nil {
+		w.refreshTimer.Stop()
+		w.refreshTimer = nil
+	}
+}
 func (w *pictureWatch) stop() {
+	w.recovered()
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.stopLocked()

@@ -418,13 +418,17 @@ func (p *Link) Accept(answer string) error {
 	if len(answer) > 48000 {
 		return errors.New("invalid answer")
 	}
+	// Commit negotiated capabilities only after Pion accepts this answer.
+	if err := p.pc.SetRemoteDescription(w.SessionDescription{Type: w.SDPTypeAnswer, SDP: answer}); err != nil {
+		return err
+	}
 	if p.updates.requested && !strings.Contains(answer, "\r\n"+trickleAttribute) {
 		p.updates.Lock()
 		p.updates.enabled = false
 		p.updates.Unlock()
 	}
 	p.planner.enabled.Store(strings.Contains(answer, "\r\n"+routingAttribute))
-	return p.pc.SetRemoteDescription(w.SessionDescription{Type: w.SDPTypeAnswer, SDP: answer})
+	return nil
 }
 
 // Poll the latched state before arming a timer. When both cases are

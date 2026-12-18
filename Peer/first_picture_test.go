@@ -98,10 +98,10 @@ func TestOpeningRefreshBounded(t *testing.T) {
 	if host.TakeVideoRefresh() || viewer.vid.openingRead.Load() != 0 {
 		t.Fatal("unsolicited feedback")
 	}
-	for i, wait := range []int{660, 640, 900} {
+	for i, wait := range []int{660, 640, 750, 500} {
 		got, err := viewer.ReadVideo(wait)
-		want := int64(min(i+1, 2))
-		if err != nil || len(got) != 1 || got[0] != 0 || host.TakeVideoRefresh() != (i < 2) || viewer.wire.refreshCount.Load() != want {
+		want := int64(min(i+1, 3))
+		if err != nil || len(got) != 1 || got[0] != 0 || host.TakeVideoRefresh() != (i < 3) || viewer.wire.refreshCount.Load() != want {
 			t.Fatal("unanswered feedback", i, err, viewer.VideoDiagnostics())
 		}
 		if viewer.FirstPacketAge() != -1 || viewer.wire.ssrc.Load() != 0 || !viewer.Ready(50) {
