@@ -273,10 +273,12 @@ import CoreAudio
     let defaults = UserDefaults(suiteName: key)!
     defaults.set(true, forKey: PilotStore.cloudKey)
     var results = [String]()
+    var remoteControl: LiveControl?
     var access = true
     let remote = RemotePilot(
       defaults: defaults, modelKey: key, endpoint: server, systemAccess: { access }
-    ) { _, text in
+    ) { control, text in
+      remoteControl = control
       results.append(text)
     }
     defer {
@@ -343,7 +345,17 @@ import CoreAudio
     for _ in 0..<3 { _ = request(23, second + Data([0, 0, 0, 38])) }
     for _ in 0..<100 where results.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
     precondition(results == ["点击星标。打开字幕。"])
+    guard let control = remoteControl else { preconditionFailure() }
+    precondition(control.cursor.visible)
+    control.receive("打开字幕", final: true)
+    precondition(control.cursor.working)
+    try await Task.sleep(for: .milliseconds(1650))
+    precondition(!control.active && control.cursor.visible && !control.cursor.working)
+    control.pauseForRemoteSpeech()
+    precondition(control.cursor.visible)
     _ = request(24, mode)
+    precondition(!control.cursor.visible)
+    print("PASS: remote cursor persists after speech and command completion, closes on disconnect")
     precondition(remote.owner == nil && request(31, mode) == 30)
     precondition(request(20, mode) == 21)
     access = false

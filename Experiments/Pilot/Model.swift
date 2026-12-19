@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 struct LabError: LocalizedError {
     let message: String
@@ -129,6 +130,16 @@ final class NoRedirects: NSObject, URLSessionTaskDelegate {
                     completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
 }
 
+// Counts and monotonic timings only. No URLs, window names, transcripts or images.
+enum PilotTiming {
+    private static let log = Logger(subsystem: "org.example.community.host", category: "PilotTiming")
+    static func record(_ phase: StaticString, since start: ContinuousClock.Instant) {
+        let d = start.duration(to: .now).components
+        let ms = d.seconds * 1000 + d.attoseconds / 1_000_000_000_000_000
+        log.info("\(String(describing: phase), privacy: .public) ms=\(ms, privacy: .public)")
+    }
+}
+
 enum ModelAPI {
     struct EffortRejected: Error {}
     typealias Object = [String:Any]
@@ -143,7 +154,33 @@ enum ModelAPI {
         config.timeoutIntervalForResource = 120
         return URLSession(configuration: config, delegate: NoRedirects(), delegateQueue: nil)
     }()
+    // Apply a wall clock deadline only to interactive desktop planning. Reasoning
+    // events, heartbeat bytes and retries must not extend it indefinitely.
+    static func plan(_ service: Service, prompt: String, png: Data? = nil,
+                     until limit: ContinuousClock.Instant,
+                     delta: @escaping @Sendable (String) throws -> Void = { _ in }) async throws -> String {
+        let timeout = LabError("模型响应太慢，已停止等待。可换用低延迟视觉模型。")
+        let started = ContinuousClock.now
+        guard started < limit else { throw timeout }
+        defer { PilotTiming.record("plan", since: started) }
+        return try await withThrowingTaskGroup(of: String.self) { group in
+            defer { group.cancelAll() }
+            group.addTask {
+                try await ask(service, prompt: prompt, png: png, interactive: true, delta: delta)
+            }
+            group.addTask {
+                try await Task.sleep(until: limit, clock: .continuous)
+                try Task.checkCancellation()
+                throw timeout
+            }
+            guard let result = try await group.next() else { throw CancellationError() }
+            try Task.checkCancellation()
+            return result
+        }
+    }
+
     static func ask(_ service: Service, prompt: String, png: Data? = nil,
+                    interactive: Bool = false,
                     delta: @Sendable (String) throws -> Void = { _ in },
                     progress: @MainActor (String) -> Void = { _ in }) async throws -> String {
         try Task.checkCancellation()
@@ -151,6 +188,7 @@ enum ModelAPI {
         let started = ContinuousClock.now
         do {
             let (bytes, response) = try await session.bytes(for: request)
+            if interactive { PilotTiming.record("headers", since: started) }
             let transport = bytes.task
             defer { transport.cancel() }
             return try await withTaskCancellationHandler {
@@ -181,8 +219,7 @@ enum ModelAPI {
                     }
                     do {
                         let kind = event["type"] as? String ?? ""
-                        // Chat finish_reason can precede usage and [DONE]. Keep reading
-                        // through the protocol terminator, or EOF for non-SSE proxies.
+                        // A Responses API delta is never a terminal event.
                         if ["response.completed","response.incomplete","response.failed","response.cancelled","error"].contains(kind) { break }
                         if !reported {
                             reported = true
@@ -198,9 +235,17 @@ enum ModelAPI {
                         let chunk = kind == "response.output_text.delta" ? event["delta"] as? String
                             : (choice?["delta"] as? Object)?["content"] as? String
                         if let chunk, !chunk.isEmpty {
-                            if !emitted { emitted = true; await progress("模型已开始给出动作") }
+                            if !emitted {
+                                emitted = true
+                                if interactive { PilotTiming.record("firstText", since: started) }
+                                await progress("模型已开始给出动作")
+                            }
                             try delta(chunk)
                         }
+                        // For a single Chat completion the stop event already contains
+                        // the complete answer, including any content on this final line.
+                        if interactive, service.wire == .chat, emitted,
+                           choice?["finish_reason"] as? String == "stop" { break }
                     }
                 }
                 try Task.checkCancellation()

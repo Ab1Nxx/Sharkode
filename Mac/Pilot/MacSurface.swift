@@ -558,6 +558,8 @@ import Carbon.HIToolbox
     case .layout(let layout):
       let next = try await driver.arrange(layout)
       driver = try WindowDriver(next)
+      let bar = CGPoint(x: next.box.midX, y: next.box.minY + min(16, next.box.height / 2))
+      try await cursor.move(AX.screen(bar))
       menuRoot = nil
     case .key(let name):
       try ready()
@@ -613,6 +615,11 @@ import Carbon.HIToolbox
       let field = try await inputTarget(in: frame)
       if let (prior, value, _) = lastEntry, CFEqual(prior, field), text == value {
         throw LabError("这段文字已输入，已阻止重复输入。")
+      }
+      if let rect = try? PilotAX.frame(field, limit: 32768), driver.ref.box.contains(rect), !rect.isEmpty {
+        // Point at the actual editor without moving the hardware mouse.
+        let target = CGPoint(x: rect.minX + min(20, rect.width / 2), y: rect.minY + min(18, rect.height / 2))
+        try await cursor.move(AX.screen(target))
       }
       try ready()
       guard CFEqual(field, try driver.field()) else { throw LabError("输入焦点已变化。") }

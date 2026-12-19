@@ -203,7 +203,7 @@ class Mock(BaseHTTPRequestHandler):
             elif mode=='lines':
                 if '添加' in ids:action,value='click',ids['添加']
                 else:action,value='ask','next'
-            elif mode in ('slow','cancel-pending','truncated'):
+            elif mode in ('slow','cancel-pending','truncated','stop-tail','heartbeat'):
                 action,value='ask','next'
             elif mode=='lie':
                 action,value='done','虚构结果'
@@ -264,6 +264,20 @@ class Mock(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header('Content-Type','text/event-stream' if data['stream'] else 'application/json')
         self.end_headers()
+        if data['model']=='fixture-loop-stop-tail':
+            self.wfile.write(event({'choices':[{'delta':{'content':answer},'finish_reason':'stop'}]}).encode())
+            self.wfile.flush()
+            time.sleep(3)
+            return
+        if data['model']=='fixture-loop-heartbeat':
+            for _ in range(60):
+                try:
+                    self.wfile.write(b': checking\n\n')
+                    self.wfile.flush()
+                except OSError:
+                    return
+                time.sleep(.25)
+            return
         if data['model']=='fixture-loop-ahead':
             self.wfile.write(event({'choices':[{'delta':{'content':answer+'\n'}}]}).encode())
             self.wfile.flush()
@@ -285,10 +299,13 @@ class Mock(BaseHTTPRequestHandler):
                 time.sleep(4)
                 return
             time.sleep(16.3)
-            self.wfile.write(event({"choices":[{"delta":{},"finish_reason":"stop"}]}).encode())
-            self.wfile.flush()
-            time.sleep(0.4)
-            self.wfile.write(b'data: [DONE]\r\n\r\n')
+            try:
+                self.wfile.write(event({"choices":[{"delta":{},"finish_reason":"stop"}]}).encode())
+                self.wfile.flush()
+                time.sleep(0.4)
+                self.wfile.write(b'data: [DONE]\r\n\r\n')
+            except OSError:
+                pass
             return
         self.wfile.write(stream.encode())
         if data['model']=='fixture-terminal':

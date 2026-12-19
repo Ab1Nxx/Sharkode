@@ -925,6 +925,7 @@
     private var press: PilotPress?
     private var finalizing = false
     private var seen = Set<Data>()
+    private var releasedAt = ContinuousClock.now
     private var lastContact = ContinuousClock.now
     private var live: LiveControl?
     private var failure: String?
@@ -1050,6 +1051,7 @@
               return
             }
             guard self.finalizing else { return }
+            PilotTiming.record("speechFinal", since: self.releasedAt)
             self.finalizing = false
             self.press = nil
             guard !Command.trim(text).isEmpty else {
@@ -1085,7 +1087,7 @@
       func reply(_ kind: UInt8) -> Data { Data([kind]) + id }
       if code == 20 && packet.count == 17 {
         let result = start(channel, id, credential: credential(), permission: permission)
-        if result == 21 { live?.captions.display = display }
+        if result == 21 { live?.remoteDisplay(display) }
         return reply(result)
       }
       guard owner == channel else { return code == 31 || code == 22 ? reply(30) : nil }
@@ -1098,7 +1100,7 @@
         return reply(4)
       }
       if code == 31, id == mode, packet.count == 17 {
-        if live?.captions.display != display { live?.captions.display = display }
+        if live?.captions.display != display { live?.remoteDisplay(display) }
         lastContact = .now
         tick()
         guard let live else { return reply(30) }
@@ -1130,6 +1132,7 @@
           abort("语音不完整，请重说")
           return reply(29)
         }
+        releasedAt = .now
         finalizing = true
       } else if code == 28 {
         guard let audio = press?.append(packet), speech.pushPacket(audio) else {

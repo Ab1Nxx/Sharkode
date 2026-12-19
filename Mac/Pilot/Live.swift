@@ -288,7 +288,7 @@ struct LivePanel: View {
 // The floating panel receives only fixed labels, counts and timestamps. It must
 // never echo the user's request, window title, document content or model reply.
 enum PilotSignal: Equatable {
-  case connected, listening, transcribing, continuing, preparing, revising, thinking, acting, checking,
+  case connected, listening, transcribing, continuing, preparing, revising, thinking, waitingModel, acting, checking,
     exploring, needsInput, ended, unverified, failed
   var title: String {
     switch self {
@@ -300,6 +300,7 @@ enum PilotSignal: Equatable {
     case .revising: return "正在听补充"
     case .exploring: return "正在找入口"
     case .thinking: return "正在思考"
+    case .waitingModel: return "正在等模型响应"
     case .acting: return "正在操作"
     case .checking: return "正在核对结果"
     case .needsInput: return "等你补充"
@@ -316,6 +317,7 @@ enum PilotSignal: Equatable {
     case .preparing: return "viewfinder"
     case .continuing, .revising, .needsInput: return "ellipsis.bubble"
     case .thinking: return "sparkles"
+    case .waitingModel: return "hourglass"
     case .acting: return "cursorarrow.click.2"
     case .checking: return "doc.text.magnifyingglass"
     case .ended: return "flag.fill"
@@ -324,7 +326,7 @@ enum PilotSignal: Equatable {
     }
   }
   var working: Bool {
-    self == .thinking || self == .acting || self == .checking || self == .exploring
+    self == .thinking || self == .waitingModel || self == .acting || self == .checking || self == .exploring
   }
 }
 

@@ -101,13 +101,32 @@ struct PilotAnchor {
   func hint(for goal: String, in frame: PilotFrame) -> String? {
     guard frame.window?.sameWindow(as: window) == true,
       [
-        "它", "这个", "那个", "刚才", "刚刚", "之前", "旁边", "右边", "左边", "下一个", "上一个", "换成", "改成", "继续", "再",
+        "它", "这个", "那个", "刚才", "刚刚", "之前", "旁边", "右", "左", "上面", "下面", "上方", "下方", "下一个", "上一个", "换成", "改成", "继续", "再",
         "不对", "同一",
       ].contains(where: goal.contains)
     else { return nil }
     let matches = frame.items.filter { $0.role == role && $0.label.hashValue == fingerprint }
     guard matches.count == 1, let item = matches.first else { return nil }
-    return "上轮最后点击的控件在当前界面对应 id \(item.id)，仅用于理解指代和相对位置。按当前画面判断选中状态，不要因此重复点击。"
+    var spatial = ""
+    if let c = item.center, c.count == 2 {
+      let directions: [(String, Int, Int)] = [("右",0,1), ("左",0,-1), ("上方",1,-1), ("下方",1,1), ("上面",1,-1), ("下面",1,1)]
+      for (word, axis, sign) in directions where goal.contains(word) {
+        let neighbors = frame.items.compactMap { candidate -> (Int, Int)? in
+          guard let position = candidate.center, position.count == 2,
+            candidate.role == role, candidate.id != item.id,
+            abs(position[1-axis] - c[1-axis]) < 22 else { return nil }
+          let distance = (position[axis] - c[axis]) * sign
+          return distance > 5 ? (distance, candidate.id) : nil
+        }.sorted { $0.0 < $1.0 }
+        if let nearest = neighbors.first,
+          neighbors.count == 1 || neighbors[1].0 - nearest.0 > 12,
+          let neighbor = try? frame.item(nearest.1),
+          !ContinuationPolicy.requiresSingleStep(neighbor.label) {
+          spatial += "按当前坐标，" + word + "最近的同类候选 id " + String(nearest.1) + "，须结合画面核对。"
+        }
+      }
+    }
+    return spatial + "上轮最后点击的控件在当前界面对应 id \(item.id)，仅用于理解指代和相对位置。按当前画面判断选中状态，不要因此重复点击。"
   }
 }
 
@@ -134,6 +153,15 @@ struct PilotTurn {
     } else {
       earlier = []
     }
+  }
+  func correctedSearch(_ utterance: String) -> String? {
+    guard finished, SearchField.literalQuery(goal) != nil, !Spoken.negated(utterance),
+      let marker = ["不对，我说的是", "不对我说的是", "我说的是", "改搜", "换个词搜", "重新搜一下"].first(where: utterance.hasPrefix)
+    else { return nil }
+    let word = Command.trim(String(utterance.dropFirst(marker.count)))
+    let revised = "搜索 " + word
+    guard let query = SearchField.literalQuery(revised), utterance.contains(query) else { return nil }
+    return revised
   }
   private func usable(in target: WindowRef, at now: ContinuousClock.Instant) -> Bool {
     window.sameWindow(as: target) && time.duration(to: now) < .seconds(45)
@@ -172,32 +200,110 @@ struct PilotTurn {
   }
 }
 
-// Only handle complete, unambiguous navigation locally. A description, compound
-// instruction or uncertain match belongs to the visual planner.
+// Only handle explicit navigation with unique targets locally. Hand an
+// uncertain suffix to the planner on the same surface, without replaying clicks.
 enum DirectNavigation: Equatable {
   case scroll(Int)
   case select(String)
   case click(String)
 
   init?(_ utterance: String) {
-    let text = Spoken.clean(utterance)
+    guard !Spoken.negated(utterance), !utterance.contains("|"),
+      !["不对", "说错", "不是", "除了", "如果", "别点", "直到", "除非", "顺便", "先别"].contains(where: utterance.contains)
+    else { return nil }
+    let text = Spoken.clean(Spoken.strip(utterance, ["嗯", "呃", "那个", "然后", "接下来", "接着", "再帮我", "再给我"]))
     switch text {
-    case "下滑", "往下滑", "向下滑", "向下滚动", "往下滚动", "下翻一页", "向下翻页": self = .scroll(-420)
-    case "上滑", "往上滑", "向上滑", "向上滚动", "往上滚动", "上翻一页", "向上翻页": self = .scroll(420)
+    case "再往下翻一点", "往下滑一点", "往下滚一点", "往下翻一点": self = .scroll(-180)
+    case "再往上翻一点", "往上滑一点", "往上滚一点", "往上翻一点": self = .scroll(180)
+    case "再往下滑", "往下翻", "往下翻一页", "往下滑一页", "下滑", "往下滑", "向下滑", "向下滚动", "往下滚动", "下翻一页", "向下翻页": self = .scroll(-420)
+    case "再往上滑", "往上翻", "往上翻一页", "往上滑一页", "上滑", "往上滑", "向上滑", "向上滚动", "往上滚动", "上翻一页", "向上翻页": self = .scroll(420)
     default:
       let verbatim = text
-      let switches = ["切换到", "切换至", "切到", "进入", "选中", "转到"]
-      guard let prefix = (["点击", "点一下", "点按"] + switches).first(where: verbatim.hasPrefix) else {
+      let switches = ["切换到", "切换至", "切到", "进入", "选中", "转到", "换到", "跳到", "切回到", "切回", "去看一下"]
+      guard let prefix = (["点击一下", "点一下", "点击", "点按", "点开", "点"] + switches).first(where: verbatim.hasPrefix) else {
         return nil
       }
       var title = Command.trim(String(verbatim.dropFirst(prefix.count)))
+      if title.hasSuffix("按钮") && title.count > 2 {
+        title = Command.trim(String(title.dropLast(2)))
+      }
       if title.hasPrefix("「"), title.hasSuffix("」") { title = String(title.dropFirst().dropLast()) }
       guard !title.isEmpty, title.count <= 48,
-        !["然后", "并且", "，", ",", "。", "；", "再点", "之后"].contains(where: title.contains),
+        !["然后", "接着", "并且", "，", ",", "。", "；", ";", "再点", "之后", "再把", "再去", "最后", "再切", "再选", "再打开", "再帮", "再给"].contains(where: title.contains),
+        !["它", "这个", "那个", "那里", "这里", "右边那个", "左边那个"].contains(title),
         !ContinuationPolicy.requiresSingleStep(title)
       else { return nil }
       self = switches.contains(prefix) ? .select(title) : .click(title)
     }
+  }
+
+  // Parse every clause before the first click. A partial match never drops a
+  // constraint, dictated payload or a later side effect. No app-specific routes.
+  static func sequence(_ raw: String) -> [(String, Self)]? {
+    guard raw.count <= 160, !Spoken.negated(raw),
+      !["输入", "写入", "键入", "不对", "说错", "如果", "不要", "直到", "不是", "别", "“", "「", "《", "\""].contains(where: raw.contains)
+    else { return nil }
+    let normalized = raw.replacingOccurrences(
+      of: #"(?:(?:然后|接着|随后)\s*再?|再(?=点|选中|切换到|切到|进入))"#,
+      with: "\n", options: .regularExpression)
+    let clauses = normalized.components(separatedBy: "\n").map(Command.trim)
+    guard (2...3).contains(clauses.count) else { return nil }
+    var result = [(String, Self)]()
+    var seen = Set<String>()
+    for clause in clauses {
+      guard let step = Self(clause) else { return nil }
+      let label: String
+      switch step {
+      case .scroll: return nil
+      case .click(let title), .select(let title): label = title
+      }
+      guard NavigationMatch(label) != nil, !label.contains("|"),
+        seen.insert(Launch.key(label)).inserted
+      else { return nil }
+      result.append((clause, step))
+    }
+    return result
+  }
+
+  struct Run {
+    let completed: String?
+    let remaining: String?
+    let observation: PilotFrame?
+  }
+
+  @MainActor static func navigate(
+    _ path: [(String, Self)], on surface: DesktopSurface,
+    didPerform: (PilotAnchor?) -> Void
+  ) async throws -> Run {
+    var lastResult: String?
+    for (index, part) in path.enumerated() {
+      if index > 0 { try await Task.sleep(for: .milliseconds(85)) }
+      var frame: PilotFrame?
+      var target: PilotAnchor?
+      var clicked = false
+      let result: String?
+      do {
+        result = try await part.1.perform(on: surface, didRead: { frame = $0 }, didClick: {
+          clicked = true
+          target = $0
+        })
+      } catch is Reobserve {
+        frame = nil
+        result = nil
+      }
+      try Task.checkCancellation()
+      guard let result else {
+        // Only reuse a full observation if no input followed it. Its IDs are
+        // valid only on this surface until the next read.
+        let remaining = index == 0 ? nil : path.dropFirst(index).map { $0.0 }.joined(separator: "，然后")
+        return Run(completed: nil, remaining: remaining, observation: frame?.image == nil ? nil : frame)
+      }
+      lastResult = result
+      if case .scroll = part.1 { didPerform(nil) }
+      else if clicked { didPerform(target) }
+    }
+    return Run(completed: path.count > 1 ? "已完成" + String(path.count) + "步导航" : lastResult,
+               remaining: nil, observation: nil)
   }
 
   // OCR may append a single icon (e.g. a chevron recognized as a letter).
@@ -211,7 +317,7 @@ enum DirectNavigation: Equatable {
     return (value.hasPrefix(name) && value.last?.isASCII == true && value.last?.isLetter == true)
       || (value.hasSuffix(name) && value.first?.isASCII == true && value.first?.isLetter == true)
   }
-  @MainActor func perform(on surface: DesktopSurface, didClick: (PilotAnchor?) -> Void = { _ in })
+  @MainActor func perform(on surface: DesktopSurface, didRead: (PilotFrame) -> Void = { _ in }, didClick: (PilotAnchor?) -> Void = { _ in })
     async throws -> String?
   {
     try Task.checkCancellation()
@@ -223,6 +329,7 @@ enum DirectNavigation: Equatable {
       let selecting: Bool
       if case .select = self { selecting = true } else { selecting = false }
       let frame = try await surface.read(matching: NavigationMatch(title))
+      didRead(frame)
       let matches = frame.items.filter { item in
         item.role != "text"
           && (item.label == title

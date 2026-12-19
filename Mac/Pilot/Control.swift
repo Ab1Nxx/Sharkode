@@ -88,6 +88,7 @@ import SwiftUI
   }
   var signal: PilotSignal {
     if active || (usingLive && listening && ["正在操作", "正在思考"].contains(status)) {
+      if status == "正在等模型响应" { return .waitingModel }
       if status == "正在核对结果" { return .checking }
       if status == "正在找入口" { return .exploring }
       return status == "正在操作" ? .acting : .thinking
@@ -438,7 +439,7 @@ import SwiftUI
       // Keep an interrupted goal for a short, same-window follow-up only
       // when an action actually ran. An explicit stop still clears it.
       if self.epoch == taskID && self.completedTurn?.finished == false && self.performedSteps == 0 {
-        self.completedTurn = nil
+        self.completedTurn = prior
       }
     }
     var simpleGoal = objective
@@ -456,7 +457,14 @@ import SwiftUI
       log(result)
       return
     }
-    if objective == (remainder ?? goal), !Spoken.negated(goal),
+    // A correction can reuse the search intent, never the old payload or a
+    // previous permission. This is scoped to the same window and a fresh turn.
+    if objective == (remainder ?? goal), let replacement = prior?.correctedSearch(simpleGoal) {
+      simpleGoal = replacement
+      inputGoal = replacement
+      objective = replacement
+    }
+    if (objective == (remainder ?? goal) || objective == inputGoal), !Spoken.negated(goal),
       let query = SearchField.literalQuery(simpleGoal)
     {
       let local = MacSurface(driver: driver, withImage: vision, cursor: cursor, userGoal: inputGoal)
@@ -468,29 +476,6 @@ import SwiftUI
         return
       }
     }
-    if objective == (remainder ?? goal), !Spoken.negated(goal),
-      let quick = DirectNavigation(simpleGoal)
-    {
-      status = "正在操作"
-      let local = MacSurface(driver: driver, withImage: vision, cursor: cursor)
-      do {
-        var target: PilotAnchor?
-        if let result = try await quick.perform(on: local, didClick: { target = $0 }) {
-          try Task.checkCancellation()
-          completedTurn = PilotTurn(window: driver.ref, goal: goal, time: .now, previous: prior)
-          completedTurn?.anchor = target
-          if case .scroll = quick {
-            performedSteps = 1
-          } else {
-            performedSteps = target == nil ? 0 : 1
-          }
-          log(result)
-          return
-        }
-      } catch is Reobserve {
-        // No click was dispatched. The planner will observe the new state.
-      }
-    }
     let surface = MacSurface(
       driver: driver, withImage: vision, cursor: cursor,
       followsNewWindows: targetMode == .automatic, userGoal: inputGoal
@@ -500,16 +485,37 @@ import SwiftUI
         selected = surface.driver.ref
       }
     }
+    var firstObservation: PilotFrame?
+    if objective == (remainder ?? goal), !Spoken.negated(goal),
+      let path = DirectNavigation.sequence(simpleGoal) ?? DirectNavigation(simpleGoal).map({ [(simpleGoal, $0)] })
+    {
+      status = "正在操作"
+      let navigation = try await DirectNavigation.navigate(path, on: surface) { anchor in
+        self.performedSteps += 1
+        self.completedTurn?.anchor = anchor
+      }
+      if let result = navigation.completed {
+        let anchor = completedTurn?.anchor
+        completedTurn = PilotTurn(window: surface.driver.ref, goal: goal, time: .now, previous: prior)
+        completedTurn?.anchor = anchor
+        log(result)
+        return
+      }
+      if let remaining = navigation.remaining { objective = remaining }
+      firstObservation = navigation.observation
+    }
     let answer = try await DesktopLoop.run(
-      goal: objective, surface: surface, service: service,
-      context: objective == (remainder ?? goal) ? context : nil, afterLaunch: remainder != nil,
+      goal: objective, surface: surface, service: service, firstObservation: firstObservation,
+      context: objective == (remainder ?? goal) ? context :
+        (performedSteps > 0 ? "前面的导航已完成，只执行剩余目标，不要返回上一步。" : nil),
+      afterLaunch: remainder != nil,
       clarify: { q in
         guard self.epoch == taskID, !Task.isCancelled else { return }
         self.clarification = (
           surface.driver.ref, String(objective.suffix(420)), String(q.prefix(120)), .now
         )
       },
-      anchor: prior?.anchor,
+      anchor: completedTurn?.anchor ?? prior?.anchor,
       didPerform: { [weak self] anchor in
         guard let self, self.epoch == taskID, !Task.isCancelled else { return }
         self.performedSteps += 1
@@ -604,6 +610,11 @@ import SwiftUI
     }
   }
   var remoteStop: (() -> Void)?
+  private var holdsCursor: Bool { listening || remoteStop != nil }
+  func remoteDisplay(_ display: String) {
+    captions.display = display
+    if remoteStop != nil { cursor.begin(on: captions.screen) }
+  }
   private func stopFromKeyboard() {
     if let remoteStop { remoteStop() } else { stop() }
   }
@@ -706,7 +717,7 @@ import SwiftUI
   }
   func problem(_ e: Error) {
     if e is CancellationError && Task.isCancelled { return }
-    if !listening { cursor.stop() }
+    if !holdsCursor { cursor.stop() }
     let detail = (e as? LabError)?.message ?? (e as? Reobserve)?.reason
       ?? (e is CancellationError ? "模型连接提前结束，请重试。" : "操作未完成，请检查目标窗口、网络及权限。")
     log(performedSteps > 0 ? "已执行 \(performedSteps) 步。" + detail : detail)
@@ -755,10 +766,11 @@ import SwiftUI
     performedSteps = 0
     hasResult = false
     active = false
+    cursor.work(false)
     if !keepCursor { cursor.stop() }
   }
   func pauseForRemoteSpeech() {
-    if active { cancelWork() }
+    if active { cancelWork(keepCursor: holdsCursor) }
     clearVoice()
   }
   func interruptTask() {
@@ -832,7 +844,7 @@ import SwiftUI
       return
     }
     if phrase.sentence == text && !final { return }
-    if phrase.sentence.isEmpty && !listening { cancelWork() }
+    if phrase.sentence.isEmpty && !listening { cancelWork(keepCursor: holdsCursor) }
     input = text
     captions.transcript(text)
     error = false
@@ -1044,7 +1056,7 @@ import SwiftUI
         let prompt = IntentModel.prompt(instruction, scene: scene)
         self.status = "正在思考"
         self.captions.answer(self.status)
-        let raw = try await ModelAPI.ask(service, prompt: prompt)
+        let raw = try await ModelAPI.plan(service, prompt: prompt, until: .now.advanced(by: .seconds(10)))
         try Task.checkCancellation()
         action = try IntentModel.decode(raw, scene: scene)
         if request != nil || followUp != nil || Spoken.clean(text).hasPrefix("在") {
@@ -1109,8 +1121,9 @@ import SwiftUI
     }
   }
   private func run(_ work: @escaping @MainActor () async throws -> Void) {
-    cancelWork(keepCursor: listening)
-    cursor.begin()
+    cancelWork(keepCursor: holdsCursor)
+    cursor.begin(on: captions.display == nil ? nil : captions.screen)
+    cursor.work(true)
     let id = epoch
     startedAt = Date()
     active = true
@@ -1124,7 +1137,8 @@ import SwiftUI
           self.runningGoal = ""
           self.hasResult = true
           self.active = false
-          if !self.listening { self.cursor.finish() }
+          self.cursor.work(false)
+          if !self.holdsCursor { self.cursor.finish() }
           self.resultExpiry = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(3)) } catch { return }
             guard let self, self.epoch == id else { return }

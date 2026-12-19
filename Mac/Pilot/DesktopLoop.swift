@@ -440,14 +440,14 @@ private struct PlanLines {
 }
 
 @MainActor private enum Planner {
-  static func events(service: Service, request: String, image: Data?) -> AsyncThrowingStream<
+  static func events(service: Service, request: String, image: Data?, until limit: ContinuousClock.Instant) -> AsyncThrowingStream<
     PlanEvent, Error
   > {
     AsyncThrowingStream { sink in
       let worker = Task {
         do {
-          let text = try await ModelAPI.ask(
-            service, prompt: request, png: image,
+          let text = try await ModelAPI.plan(
+            service, prompt: request, png: image, until: limit,
             delta: { chunk in
               try Task.checkCancellation()
               sink.yield(.line(chunk))
@@ -486,7 +486,7 @@ private struct PlanLines {
 
   // No streaming action handler or input surface here. Even if the
   // provider responds with a click, it cannot reach the executor.
-  static func verifyOnly(_ goal: String, history: [String], frame: PilotFrame, service: Service)
+  static func verifyOnly(_ goal: String, history: [String], frame: PilotFrame, service: Service, until limit: ContinuousClock.Instant)
     async throws -> String?
   {
     let request = """
@@ -495,8 +495,8 @@ private struct PlanLines {
       已执行 \(history.suffix(8))
       当前界面 \(frame.labels)
       """
-    let response = try await ModelAPI.ask(
-      service, prompt: request, png: frame.upload ?? frame.image)
+    let response = try await ModelAPI.plan(
+      service, prompt: request, png: frame.upload ?? frame.image, until: limit)
     try Task.checkCancellation()
     guard case .done(let proof)? = try? DesktopStep.decode(response) else { return nil }
     return proof
@@ -506,7 +506,7 @@ private struct PlanLines {
   // Never reinterpret failed input, coordinates or unsupported commands as clicks.
   static func retarget(
     goal: String, context: String?, history: [String], previous: DesktopStep, before: PilotFrame,
-    surface: DesktopSurface, service: Service, visited: Set<String>
+    surface: DesktopSurface, service: Service, visited: Set<String>, until limit: ContinuousClock.Instant
   ) async throws -> (DesktopStep, PilotFrame)? {
     guard previous.isNavigationClick(in: before) else { return nil }
     let fresh = try await surface.read()
@@ -539,7 +539,7 @@ private struct PlanLines {
       只读证据 \(evidence.labels)
       当前界面 \(candidates.labels)
       """
-    let answer = try await ModelAPI.ask(service, prompt: prompt, png: fresh.upload ?? fresh.image)
+    let answer = try await ModelAPI.plan(service, prompt: prompt, png: fresh.upload ?? fresh.image, until: limit)
     try Task.checkCancellation()
     guard let row = try? ActionRow(answer) else { return nil }
     if row.action == "done", let result = try? DesktopStep.decode(answer) {
@@ -617,7 +617,7 @@ private struct PlanLines {
       """
   }
   static func run(
-    goal: String, surface: DesktopSurface, service: Service,
+    goal: String, surface: DesktopSurface, service: Service, firstObservation: PilotFrame? = nil,
     context: String? = nil, afterLaunch: Bool = false, clarify: (String) -> Void = { _ in },
     anchor: PilotAnchor? = nil, didPerform: (PilotAnchor?) -> Void = { _ in },
     onPlan: () -> Void = {}, progress: (String) -> Void
@@ -627,6 +627,9 @@ private struct PlanLines {
     let compound = multipleGoals(goal)
     var canCorrectLaunch = afterLaunch
     var reviewedAt = -1
+    // A new action earns a fresh budget. Repeated waits, retries and proof
+    // requests share one deadline, including gateways that drip SSE keepalives.
+    var planLimit: ContinuousClock.Instant?
     var dispatchedCount = 0
     var recheckedCompletion = false
     var quickNavigation = true
@@ -638,7 +641,7 @@ private struct PlanLines {
     var previousFrame: PilotFrame?
     var awaitingEffect = false
     var initial: PilotFrame?
-    var nextObservation: PilotFrame?
+    var nextObservation = firstObservation
     var priorLabels = Set<String>()
     var waits = 0
     var recoveries = 0
@@ -668,6 +671,7 @@ private struct PlanLines {
     }
     func recordProgress() {
       dispatchedCount += 1
+      planLimit = nil
       waits = 0
       // Retry budgets apply to consecutive failures. The total turn
       // remains bounded even for a model alternating waits and actions.
@@ -684,6 +688,7 @@ private struct PlanLines {
       n += 1
       try Task.checkCancellation()
       progress(previous == nil ? "正在思考" : "正在核对结果")
+      let observing = ContinuousClock.now
       var frame: PilotFrame
       if let observed = nextObservation {
         frame = observed
@@ -696,6 +701,7 @@ private struct PlanLines {
         frame = try await surface.read()
       }
       try Task.checkCancellation()
+      PilotTiming.record("observe", since: observing)
       if n == 1 { initial = frame }
       if let stopRule, previous != nil,
         try await stopRule.matches(frame, earlier: priorLabels, on: surface)
@@ -784,15 +790,24 @@ private struct PlanLines {
       priorLabels.formUnion(frame.items.map(\.label))
       do {
         if previous != nil { progress("正在思考") }
+        let started = ContinuousClock.now
+        let limit = planLimit ?? started.advanced(by: .seconds(10))
+        planLimit = limit
+        let quick = service.navigationRequest()
+        let useQuick = quickNavigation && (quick.navigationMode == .direct || (recoveries == 0 && waits == 0 && pair == nil))
+        var slow = false
         onPlan()
         for try await event in Planner.events(
-          service: quickNavigation && recoveries == 0 && waits == 0 && pair == nil
-            ? service.navigationRequest() : service,
-          request: request, image: pair ?? frame.upload ?? frame.image)
+          service: useQuick ? quick : service,
+          request: request, image: pair ?? frame.upload ?? frame.image, until: limit)
         {
           try Task.checkCancellation()
           switch event {
           case .poll:
+            if !slow, delivered == 0, !abandon, started.duration(to: .now) >= .seconds(3) {
+              slow = true
+              progress("正在等模型响应")
+            }
             if delivered == 0 && !abandon { try surface.checkWhilePlanning() }
             if delivered > 0, !abandon, let stopRule, ahead.hasPending {
               let observed = try await ahead.next(current, on: surface)
@@ -1015,6 +1030,7 @@ private struct PlanLines {
         if case .type(let text) = previous, try await surface.verifyInsertion(text) {
           return "文字已写入，后续步骤未能核实。"
         }
+        let recoveryLimit = planLimit ?? ContinuousClock.now.advanced(by: .seconds(10))
         let recoveryService =
           quickNavigation && service.navigationRequest().navigationMode == .direct
           ? service.navigationRequest() : service
@@ -1027,7 +1043,7 @@ private struct PlanLines {
           guard
             let (step, latest) = try await Planner.retarget(
               goal: goal, context: reference, history: history, previous: previous, before: before,
-              surface: surface, service: recoveryService, visited: visited)
+              surface: surface, service: recoveryService, visited: visited, until: recoveryLimit)
           else { throw LabError("未能重新定位下一步，未重复上一步。") }
           decoded = step
           frame = latest
@@ -1040,7 +1056,7 @@ private struct PlanLines {
           try Task.checkCancellation()
           guard
             let proof = try? await Planner.verifyOnly(
-              goal, history: history, frame: fresh, service: recoveryService)
+              goal, history: history, frame: fresh, service: recoveryService, until: recoveryLimit)
           else {
             try Task.checkCancellation()
             throw LabError("上一步已执行，无法确认最终结果，未重复操作。")

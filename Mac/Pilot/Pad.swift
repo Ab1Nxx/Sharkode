@@ -5,6 +5,7 @@ import AppKit
   private let panel = NSPanel(
     contentRect: NSRect(x: 0, y: 0, width: 120, height: 100),
     styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+  private let activity = CAShapeLayer()
   private let ripple = CAShapeLayer()
   private let glow = CALayer()
   private let tail = CAShapeLayer()
@@ -35,6 +36,20 @@ import AppKit
     tail.fillColor = nil
     tail.opacity = 0.52
     base.addSublayer(tail)
+    activity.bounds = CGRect(x: 0, y: 0, width: 40, height: 40)
+    activity.position = tip
+    activity.path = CGPath(ellipseIn: activity.bounds, transform: nil)
+    activity.fillColor = nil
+    activity.lineWidth = 2.2
+    activity.lineCap = .round
+    activity.strokeColor = aqua
+    activity.strokeEnd = 0.32
+    activity.shadowColor = violet
+    activity.shadowOpacity = 0.85
+    activity.shadowRadius = 3
+    activity.shadowOffset = .zero
+    activity.isHidden = true
+    base.addSublayer(activity)
     ripple.bounds = CGRect(x: 0, y: 0, width: 54, height: 54)
     ripple.position = tip
     ripple.path = CGPath(ellipseIn: ripple.bounds, transform: nil)
@@ -93,18 +108,38 @@ import AppKit
       glow.add(breath, forKey: "breath")
     }
   }
-  func begin() {
+  // Session lifetime is independent of any one push-to-talk utterance.
+  func begin(on screen: NSScreen? = nil) {
     hide?.cancel()
     sustained = true
-    if last == nil { place(NSEvent.mouseLocation) }
+    var origin = last ?? NSEvent.mouseLocation
+    if let frame = screen?.visibleFrame, !frame.contains(origin) {
+      origin = CGPoint(x: frame.midX, y: frame.midY)
+    }
+    if !visible || last != origin { place(origin) }
+  }
+  var working: Bool { !activity.isHidden }
+  func work(_ enabled: Bool) {
+    guard enabled != working else { return }
+    activity.isHidden = !enabled
+    activity.removeAllAnimations()
+    guard enabled, !reduce else { return }
+    let orbit = CABasicAnimation(keyPath: "transform.rotation.z")
+    orbit.fromValue = 0
+    orbit.toValue = -2 * Double.pi
+    orbit.duration = 1.05
+    orbit.repeatCount = .infinity
+    activity.add(orbit, forKey: "planning")
   }
   func finish() {
+    work(false)
     sustained = false
     hide?.cancel()
     guard visible else { return }
     hide = Task { [weak self] in
       do { try await Task.sleep(for: .milliseconds(1450)) } catch { return }
-      self?.stop()
+      guard let self, !self.sustained, !Task.isCancelled else { return }
+      self.stop()
     }
   }
   func clicked() {
@@ -126,7 +161,8 @@ import AppKit
     hide?.cancel()
     let start = last ?? NSEvent.mouseLocation
     let distance = hypot(start.x - point.x, start.y - point.y)
-    let steps = reduce ? 1 : min(13, max(5, Int(distance / 80) + 5))
+    // Smoothstep distributes motion across visible frames even on a 30 Hz stream.
+    let steps = reduce || distance < 2 ? 1 : min(15, max(7, Int(distance / 84) + 7))
     defer {
       CATransaction.begin()
       CATransaction.setDisableActions(true)
@@ -135,7 +171,8 @@ import AppKit
     }
     for i in 1...steps {
       try Task.checkCancellation()
-      let t = 1 - pow(1 - Double(i) / Double(steps), 3)
+      let u = Double(i) / Double(steps)
+      let t = u * u * (3 - 2 * u)
       let p = CGPoint(x: start.x + (point.x - start.x) * t, y: start.y + (point.y - start.y) * t)
       if !reduce, let last {
         let path = CGMutablePath()
@@ -157,6 +194,7 @@ import AppKit
     hide = nil
     last = nil
     sustained = false
+    work(false)
     glow.removeAllAnimations()
     ripple.removeAllAnimations()
     panel.orderOut(nil)

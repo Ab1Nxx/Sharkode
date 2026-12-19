@@ -78,6 +78,14 @@ import AppKit
     print(
       "PASS: reference rebinds by current identity, ignores new tasks, ambiguity, typing and other windows"
     )
+    let neighbor = PilotFrame.Item(id: 55, role: "AXButton", label: "星轨", center: [240, 266])
+    let adjacent = PilotFrame(items: [rebound,neighbor], image: nil, window: moved)
+    precondition(anchor.hint(for: "点它右边那个", in: adjacent)?.contains("候选 id 55") == true)
+    let query = PilotTurn(window: demoWindow, goal: "搜一下海边", time: .now)
+    precondition(query.correctedSearch("不对，我说的是海面") == "搜索 海面")
+    precondition(query.correctedSearch("我说的是打开日历") == nil)
+    precondition(turn.correctedSearch("我说的是海面") == nil)
+    print("PASS: same-window relative placement and explicit search correction with literal content")
     let interrupted = PilotTurn(window: demoWindow, goal: "右侧列表", time: .now, finished: false)
     precondition(interrupted.context(for: demoWindow)?.contains("尚未完成") == true)
     print("PASS: visual task dispatch, explicit board and protected foreground isolation")

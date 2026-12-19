@@ -770,6 +770,27 @@ import AppKit
     for request in ["点击发送", "向下滚动直到找到日期", "请点击添加然后删除", "别点击添加", "点击提交", "点击购买"] {
       precondition(DirectNavigation(request) == nil)
     }
+    precondition(DirectNavigation("嗯，麻烦你点开添加按钮") == .click("添加"))
+    precondition(DirectNavigation("再往下翻一点") == .scroll(-180))
+    for phrase in ["先点添加，再点发送", "点击添加然后输入数据", "点添加然后点添加", "如果可以点添加再点主页", "点击添加再点购买"] {
+      precondition(DirectNavigation.sequence(phrase) == nil)
+    }
+    let chain = TestEditor(base: base)
+    defer { chain.host.orderOut(nil) }
+    let startedLocal = ContinuousClock.now
+    let steps = DirectNavigation.sequence("嗯，先点一下添加按钮，然后再点 HTTP 接口")!
+    precondition(steps.count == 2)
+    var performed = 0
+    let outcome = try await DirectNavigation.navigate(steps, on: chain) { _ in performed += 1 }
+    precondition(outcome.completed != nil && performed == 2)
+    precondition(chain.touched == ["添加", "HTTP 接口"] && chain.sends == 0)
+    print("PASS: two local spoken clauses on native buttons, dynamic IDs, no model, elapsed=\(startedLocal.duration(to: .now))")
+    let partial = TestEditor(base: base)
+    defer { partial.host.orderOut(nil) }
+    let suffix = DirectNavigation.sequence("先点添加再点新栏目")!
+    let handoff = try await DirectNavigation.navigate(suffix, on: partial) { _ in }
+    precondition(handoff.completed == nil && handoff.remaining == "点新栏目" && partial.touched == ["添加"])
+    print("PASS: ambiguous suffix handed off without replaying the first step")
     let miss = try await DirectNavigation("点击未找到")?.perform(on: local)
     precondition(miss == nil && local.touched.isEmpty)
     let clicked = try await DirectNavigation("点击添加")?.perform(on: local)
@@ -961,7 +982,7 @@ import AppKit
       precondition(mode == "verify" ? cycles == 1 : cycles > 1)
     }
     print("PASS: single request with local evidence, incorrect prediction rechecked without replay")
-    for mode in ["cancel-pending", "truncated", "slow"] {
+    for mode in ["cancel-pending", "truncated", "slow", "stop-tail", "heartbeat"] {
       let service = try Service(
         address: base, model: "fixture-loop-" + mode, key: "mock-credential", wire: .chat)
       let started = ContinuousClock.now
@@ -975,16 +996,20 @@ import AppKit
       }
       do {
         let value = try await pending.value
-        precondition(
-          mode == "slow" && value == "next" && started.duration(to: .now) >= .milliseconds(16600))
+        precondition(mode == "stop-tail" && value == "next" && started.duration(to: .now) < .seconds(2))
+        print("PASS: explicit stop with delayed proxy tail, elapsed=\(started.duration(to: .now))")
       } catch is CancellationError {
         precondition(mode == "cancel-pending" && started.duration(to: .now) < .seconds(2))
       } catch let error as LabError {
-        precondition(mode == "truncated" && error.message.contains("未完成"))
+        if mode == "slow" || mode == "heartbeat" {
+          let wait = started.duration(to: .now)
+          precondition(error.message.contains("响应太慢") && wait >= .seconds(9) && wait < .seconds(12))
+          print("PASS: bounded \(mode) without acting on partial JSON, elapsed=\(wait)")
+        } else { precondition(mode == "truncated" && error.message.contains("未完成")) }
       }
     }
     print(
-      "PASS: pending request cancellation, truncated JSON stream blocked, late terminal after 16s")
+      "PASS: pending request cancellation, truncated JSON stream blocked, slow proxy deadlines")
     for mode in ["agent", "interrupt", "duplicate", "lie", "cancel"] {
       let editor = TestEditor(base: base)
       defer { editor.host.orderOut(nil) }
