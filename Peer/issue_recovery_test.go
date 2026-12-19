@@ -3,11 +3,12 @@ package peer
 import (
 	"bytes"
 	"encoding/binary"
-	"github.com/pion/ice/v4"
 	"net"
 	"net/netip"
 	"testing"
 	"time"
+
+	"github.com/pion/ice/v4"
 )
 
 func TestConfirmedBackupRestoresProbeBudget(t *testing.T) {
@@ -16,6 +17,15 @@ func TestConfirmedBackupRestoresProbeBudget(t *testing.T) {
 	p.paths[2] = m
 	now := time.Now()
 	m.observe(samplePath(2, 1, 30), false, now)
+	for i := 2; i <= 5; i++ {
+		now = now.Add(time.Second)
+		path := samplePath(2, i, 30)
+		if len(p.probes(now, 1, []ice.CandidatePath{path}, true, false)) != 1 || m.attempts != 0 {
+			t.Fatal("healthy probe consumed budget")
+		}
+		m.observe(path, false, now)
+	}
+	now = now.Add(time.Second)
 	paths := []ice.CandidatePath{{ID: 2}}
 	for i := 0; i < 4; i++ {
 		got := p.probes(now.Add(time.Duration(i)*time.Second), 1, paths, true, false)
@@ -93,7 +103,7 @@ func TestOpeningCooldownPreservesBudget(t *testing.T) {
 func TestMappingSlotAndDialFailureRetry(t *testing.T) {
 	SetMappingAllowed(true)
 	defer SetMappingAllowed(false)
-	a, b := newPortSession(), newPortSession()
+	a, b := newPortSession(false), newPortSession(false)
 	defer a.cancel()
 	defer b.cancel()
 	if !a.reserve() {

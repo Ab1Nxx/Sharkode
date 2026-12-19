@@ -18,11 +18,33 @@ struct RelayPlayback {
     }
 }
 
+// Match the Android input lane. Expand only after three consistently
+// delayed receipts. Fast paths retain the original three slots.
+struct MotionWindow {
+    private var samples = [0.0,0.0,0.0]
+    private var next = 0
+    private var baseline:Double { min(samples[0],samples[1],samples[2]) }
+    var limit:Int { min(8,max(3,1+Int(baseline / 0.033))) }
+    mutating func record(_ elapsed:Double) {
+        samples[next] = elapsed > 0 && elapsed <= 0.350 ? elapsed : 0
+        next = (next+1)%samples.count
+    }
+    func shouldWait(count:Int,bytes:Int,oldestAge:Double)->Bool {
+        // Keep the byte ceiling even on high RTT. Do not grow an unbounded
+        // video queue when feedback stops or the network deteriorates.
+        count >= limit || bytes >= 56*1024 || oldestAge >= min(0.35,max(0.18,baseline+0.06))
+    }
+}
+
 // Back off quickly on congested relay paths. Recover gradually only while
 // acknowledgements continue to arrive, never just because the screen is idle.
 struct RelayVideoBudget {
     private(set) var rate: Int
-    private let ceiling: Int
+    private var ceiling: Int
+    mutating func applyEconomyHint() {
+        ceiling = 550_000
+        rate = min(rate, ceiling)
+    }
     init(automatic: Bool = true) {
         rate = automatic ? 900_000 : 1_200_000
         ceiling = automatic ? 1_050_000 : 1_650_000
@@ -53,7 +75,7 @@ private enum PreviewMessage: Codable {
 private extension Gesture {
     var isPreviewInput: Bool {
         switch self {
-        case .padRelative, .pointerMove, .click, .scrollPixels, .scrollToBottom: return true
+        case .padRelative, .pointerMove, .click, .scrollPixels: return true
         default: return false
         }
     }
@@ -169,19 +191,29 @@ final class PreviewPublisher {
             var stillAt = Date.distantPast
             var lastSent = Date.distantPast
             var outstanding: [(stamp:Double, bytes:Int, sent:Double)] = []
-            var budget = RelayVideoBudget(automatic: PeerCapture.quality == .auto)
+            var pacing = MotionWindow()
+            let automatic = PeerCapture.quality == .auto
+            var budget = RelayVideoBudget(automatic: automatic)
+            var awaitingProfile = automatic
             while !Task.isCancelled {
                 guard Date().timeIntervalSince(lastContact) < 8 else { return }
+                if awaitingProfile, let response = channel.socket.response as? HTTPURLResponse {
+                    if response.value(forHTTPHeaderField: "X-Sharkode-Relay-Profile") == "economy" {
+                        budget.applyEconomyHint()
+                    }
+                    awaitingProfile = false
+                }
                 let tick = ProcessInfo.processInfo.systemUptime
                 if let ack = outstanding.last(where:{ $0.stamp <= lastSeen }) {
+                    pacing.record(tick-ack.sent)
                     budget.observe(seconds:tick-ack.sent,now:tick)
                     outstanding.removeAll { $0.stamp <= lastSeen }
                 }
                 // Bound queued encoded data as well as packet count. A large
                 // keyframe should not carry several stale batches behind it.
                 if let oldest = outstanding.first,
-                   outstanding.count >= 3 || outstanding.reduce(0,{ $0+$1.bytes }) >= 56*1024 ||
-                    tick-oldest.sent >= 0.18 {
+                   pacing.shouldWait(count:outstanding.count, bytes:outstanding.reduce(0,{ $0+$1.bytes }),
+                                     oldestAge:tick-oldest.sent) {
                     try await Task.sleep(for:.milliseconds(4))
                     continue
                 }
@@ -302,8 +334,10 @@ final class PreviewViewer {
     private let channel: PreviewWire
     private lazy var inputs = RelayInputQueue { [channel] in channel.close() }
     private var prefix: [DesktopFrame] = []
-    private var pendingMoves = Set<UUID>()
+    private var pendingMoves = [UUID:Double]()
+    private var motionWindow = MotionWindow()
     private var lastMedia = ContinuousClock.now
+    private var mediaExpired = false
     private var relativeInput = false
     private var displayedIDs = Set<UUID>()
     private var recentIDs: [UUID] = []
@@ -311,14 +345,14 @@ final class PreviewViewer {
     static func input(_ action: DesktopAction, device: UUID?) async throws -> Bool {
         guard action.gesture.isPreviewInput, let device, let viewer = viewers[device], viewer.displayedIDs.contains(action.frame) else { return false }
         if case .padRelative = action.gesture, !viewer.relativeInput { return false }
-        if (action.gesture.isPointerMotion || action.gesture.isContinuousDelta), viewer.pendingMoves.count < 3 {
-            viewer.pendingMoves.insert(action.id)
+        if (action.gesture.isPointerMotion || action.gesture.isContinuousDelta), viewer.pendingMoves.count < viewer.motionWindow.limit {
+            viewer.pendingMoves[action.id]=ProcessInfo.processInfo.systemUptime
             do {
                 try await viewer.inputs.send(action.id, awaitReceipt: false) { [channel = viewer.channel] in
                     try await channel.send(.input(action))
                 }
             }
-            catch {viewer.pendingMoves.remove(action.id);throw error}
+            catch {viewer.pendingMoves.removeValue(forKey:action.id);throw error}
             return true
         }
         try await viewer.inputs.send(action.id, awaitReceipt: true) { [channel = viewer.channel] in
@@ -343,7 +377,18 @@ final class PreviewViewer {
     #endif
     func close() { inputs.close() }
 
-    func consume(_ yield: (Snapshot) async throws -> Void) async throws {
+    private func nextMessage() async throws -> PreviewMessage {
+        do {return try await channel.receive()}
+        catch {
+            try Task.checkCancellation()
+            // Closing a stalled socket often reports cancellation. Distinguish
+            // the media deadline from a user leaving or changing windows.
+            if mediaExpired {throw URLError(.timedOut)}
+            throw error
+        }
+    }
+
+    func consume(expectedInstance:UUID? = nil, _ yield: (Snapshot) async throws -> Void) async throws {
         guard let device = channel.pairing.device else { return }
         Self.viewers[device] = self
         defer {
@@ -352,20 +397,25 @@ final class PreviewViewer {
             pendingMoves.removeAll()
         }
         // A socket can still receive receipts after its video publisher has stalled.
+        var playback = RelayPlayback()
         lastMedia = .now
         let watchdog = Task { @MainActor in
             while !Task.isCancelled {
                 do { try await Task.sleep(for:.seconds(1)) } catch {return}
-                if lastMedia.duration(to:.now) >= .seconds(6) { channel.close();return }
+                if lastMedia.duration(to:.now) >= .seconds(6) { mediaExpired=true;channel.close();return }
             }
         }
         defer {watchdog.cancel()}
         var awaitingKeyframeSince: ContinuousClock.Instant?
         try await withTaskCancellationHandler {
             while !Task.isCancelled {
-                switch try await channel.receive() {
+                switch try await nextMessage() {
                 case .frames(var state):
                     guard let last = state.frame, let time = last.sampledAt else { throw LinkError("实时画面无效。") }
+                    guard time.isFinite else {throw LinkError("实时画面无效。")}
+                    if let expectedInstance, state.instance != expectedInstance {
+                        throw URLError(.networkConnectionLost)
+                    }
                     relativeInput = state.hostPlatform != "windows" || state.relayRelativePad == true
                     let frames = (state.motionFrames ?? []) + [last]
                     for frame in frames {
@@ -385,19 +435,26 @@ final class PreviewViewer {
                             // Acknowledge skipped batches so the host can send the next keyframe.
                             let since = awaitingKeyframeSince ?? .now
                             awaitingKeyframeSince = since
-                            if since.duration(to:.now) > .seconds(5) { throw LinkError("等待视频关键帧超时。") }
+                            if since.duration(to:.now) > .seconds(5) { throw URLError(.timedOut) }
                             try await channel.send(.seen(time))
                             continue
                         }
                         // Restore the decoder prefix locally: AsyncStream may drop a batch.
                         state.motionFrames = Array(prefix.dropLast())
                     }
+                    // A pre-video still or repeated timestamp is not progress.
+                    // Acknowledge it without keeping a stalled stream alive.
+                    if expectedInstance != nil && !playback.accept(last) {
+                        try await channel.send(.seen(time))
+                        continue
+                    }
                     lastMedia = .now
                     awaitingKeyframeSince=nil
                     try await yield(state)
                     try await channel.send(.seen(time))
                 case .receipt(let id, let error):
-                    if pendingMoves.remove(id) != nil {
+                    if let sent=pendingMoves.removeValue(forKey:id) {
+                        motionWindow.record(error == nil ? ProcessInfo.processInfo.systemUptime-sent : 0)
                         // A rejected preview token must not be retried against a new window.
                         if error != nil { displayedIDs.removeAll(); recentIDs.removeAll() }
                         continue

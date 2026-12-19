@@ -150,6 +150,10 @@ This produces the x64 host executable. Supply WebView2 and the video helper sepa
 
 <a id="en-configure"></a>
 
+## Sharkode Pilot
+
+[Set up and test Pilot](Experiments/Pilot/README.md) on a Mac host. Connect a paired phone directly to the main display. Voice commands use your own speech and model configuration. Pilot and Skydive share the mobile access policy.
+
 ## Connect to your own services
 
 Locate placeholders for service addresses, download checks and update keys.
@@ -348,6 +352,10 @@ mkdir -p build
 </details>
 
 <a id="configure"></a>
+
+## Sharkode Pilot
+
+在 Mac 上配置模型及权限，手机直连主屏幕后选择 Pilot。移动端与 Skydive 共用权益开关。参见 [Pilot 配置和测试](Experiments/Pilot/README.md)。
 
 ## 接入自建服务
 

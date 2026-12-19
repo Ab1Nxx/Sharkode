@@ -26,6 +26,8 @@ var tag = []byte("SharkodeFrameV01")
 var badVideo = errors.New("invalid video access unit")
 
 type videoPath struct {
+	pressure      videoPressure
+	datagrams     datagramRecovery
 	openingRead   atomic.Int64
 	openingChecks atomic.Uint32
 	refresh       atomic.Bool
@@ -109,7 +111,14 @@ func (p *Link) enableSender() error {
 				return
 			}
 			for _, packet := range packets {
+				if rr, ok := packet.(*rtcp.ReceiverReport); ok {
+					enc := s.GetParameters().Encodings
+					if len(enc) > 0 {
+						p.vid.pressure.observe(time.Now(), uint32(enc[0].SSRC), rr)
+					}
+				}
 				if _, ok := packet.(*rtcp.PictureLossIndication); ok {
+					p.vid.datagrams.feedback(time.Now())
 					p.vid.refresh.Store(true)
 				}
 			}
@@ -161,7 +170,7 @@ func (p *Link) WriteVideo(meta, avcc []byte, stamp int64) error {
 		return badVideo
 	}
 	pay := codecs.H264Payloader{DisableStapA: true}
-	chunks := pay.Payload(1140, a)
+	chunks := pay.Payload(p.vid.datagrams.payloadSize(time.Now()), a)
 	// Large desktop IDRs can contain hundreds of RTP packets. Spread just
 	// those bursts over the media lane; leave input and small frames alone.
 	var next time.Time
@@ -237,7 +246,7 @@ func unpack(a []byte) (out []byte, key bool) {
 // Recover short UDP reordering before deciding that the H.264 reference chain
 // is broken. In-order traffic never waits; a persistent gap costs at most
 // eight positions unless we just requested a local repair. A paced IDR
-// sends 16 datagrams in one burst, so keep up to four bursts for a bounded
+// sends 16 datagrams per burst. Keep at most 16 bursts for a bounded
 // round trip. Never block a complete independent picture behind a repair.
 type videoPacketOrder struct {
 	started     bool
@@ -333,7 +342,7 @@ func (o *videoPacketOrder) accept(pkt *rtp.Packet, consume func(*rtp.Packet)) {
 			}
 			o.next = start
 		} else {
-			if ahead < 8 || (ahead < 64 && time.Now().Before(o.repairUntil)) {
+			if ahead < 8 || (ahead < videoRepairPackets && time.Now().Before(o.repairUntil)) {
 				return
 			}
 			closest := pkt.SequenceNumber
@@ -497,7 +506,8 @@ func (p *Link) receiveVideo(t *w.TrackRemote, _ *w.RTPReceiver) {
 		if watch.nackSupported && len(order.pending) == 0 {
 			missing = order.missingBefore(pkt.SequenceNumber)
 			if len(missing) > 0 {
-				order.repairUntil = at.Add(18 * time.Millisecond)
+				// Keep the gap recoverable through the existing NACK budget.
+				order.repairUntil = at.Add(gapRepairBudget)
 			}
 		}
 		order.accept(pkt, consume)
@@ -519,7 +529,7 @@ func (p *Link) ReadVideoTimed(ms int) ([]byte, error) {
 
 // A lost first picture on a quiet desktop leaves no RTP sequence gap,
 // track callback or SSRC in wireStats. Once the viewer is actually reading,
-// use the receiver negotiated in the answer for at most three PLIs. This is
+// use the negotiated receiver until a complete picture arrives. This is
 // not a packet observation. Never invent a frame, sequence number or SSRC.
 func (p *Link) openingDeadline(now time.Time) time.Duration {
 	if p.pc == nil || p.planner == nil || p.planner.frames.Load() != 0 || p.vid.openingChecks.Load() >= 3 || p.CaptureFailed() {

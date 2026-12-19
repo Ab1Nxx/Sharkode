@@ -139,6 +139,8 @@ func (p *pathPlanner) PlanICE(current uint64, paths []ice.CandidatePath) (uint64
 func (p *pathPlanner) plan(now time.Time, current uint64, paths []ice.CandidatePath) (uint64, []uint64) {
 	changed := p.RecheckSince()
 	force := changed.After(p.lastTick)
+	actual := p.change.Load()
+	newNetwork := actual != nil && actual.After(p.lastTick)
 	hinted := false
 	cadence := 800 * time.Millisecond
 	for _, v := range paths {
@@ -176,6 +178,13 @@ func (p *pathPlanner) plan(now time.Time, current uint64, paths []ice.CandidateP
 		if m == nil {
 			m = &pathSample{}
 			p.paths[v.ID] = m
+		}
+		// A route that failed on Wi-Fi may work on cellular. Give each
+		// exhausted alternative one new check, never for a media-only hint.
+		if newNetwork && v.ID != current && !v.Valid && m.attempts >= 3 {
+			m.attempts = 2
+			m.lastProbe = time.Time{}
+			m.awaiting = false
 		}
 		if force && v.ID != current && v.Valid {
 			// Require a new round trip on a known backup after this network change.

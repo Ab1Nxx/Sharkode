@@ -20,10 +20,17 @@ struct Service {
     let stream: Bool
     // Scoped to an individual desktop planning request. Other services,
     // writing and user-specified reasoning presets retain their defaults.
-    private(set) var lowEffort = false
+    enum NavigationMode: String { case standard, low, direct }
+    private(set) var navigationMode = NavigationMode.standard
     func navigationRequest() -> Self {
         var request = self
-        request.lowEffort = model.lowercased() == "deepseek-flash"
+        if wire == .chat, url.host?.lowercased() == "api.siliconflow.cn",
+           url.path == "/v1/chat/completions",
+           ["deepseek-ai/deepseek-v4-flash", "deepseek-ai/deepseek-v4.1-flash"].contains(model.lowercased()) {
+            request.navigationMode = .direct
+        } else if model.lowercased() == "deepseek-flash" {
+            request.navigationMode = .low
+        }
         return request
     }
 
@@ -87,7 +94,10 @@ struct Service {
             return "data:"+mime+";base64," + data.base64EncodedString()
         }
         var body: [String: Any] = ["model":model, "stream":stream]
-        if lowEffort {
+        switch navigationMode {
+        case .standard: break
+        case .direct: body["enable_thinking"] = false
+        case .low:
             switch wire {
             case .chat: body["reasoning_effort"] = "low"
             case .responses: body["reasoning"] = ["effort":"low"]
@@ -146,7 +156,7 @@ enum ModelAPI {
             return try await withTaskCancellationHandler {
                 try Task.checkCancellation()
                 guard let http = response as? HTTPURLResponse else { throw LabError("没有收到 HTTP 响应。") }
-                if service.lowEffort && [400,422].contains(http.statusCode) {
+                if service.navigationMode != .standard && [400,422].contains(http.statusCode) {
                     throw EffortRejected()
                 }
                 try validate(http.statusCode)

@@ -8,6 +8,9 @@ import (
 	"github.com/pion/rtcp"
 )
 
+const gapRepairBudget = 60 * time.Millisecond
+const videoRepairPackets = 256
+
 // A quiet desktop may send no more packets after losing the end of a frame.
 // A sequence gap deserves early feedback, but a missing marker alone might
 // simply be a large paced IDR. Give that case a longer *inactivity* budget.
@@ -82,7 +85,7 @@ func (w *pictureWatch) observe(order *videoPacketOrder, partial bool, missing []
 	w.missing = nil
 	delay := 160 * time.Millisecond
 	if gap {
-		delay = 60 * time.Millisecond
+		delay = gapRepairBudget
 		if len(missing) > 0 {
 			w.fallback = now.Add(delay)
 			w.missing = missing
