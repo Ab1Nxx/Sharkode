@@ -195,6 +195,13 @@ The sharks on the cover come from the app’s ASCII scene. Here are the projects
 | [Sparkle](https://github.com/sparkle-project/Sparkle) | macOS updates. [License](ThirdParty/Sparkle-LICENSE) |
 | [Apache ECharts](https://github.com/apache/echarts) · [Tom Select](https://github.com/orchidjs/tom-select) | Charts and filters for the admin console. [Assets and licenses](Web/console-kit/vendor/) |
 
+## Community contributors
+
+| Contributor | Contribution |
+| --- | --- |
+| [BlanCat (@BlanCatOra)](https://github.com/BlanCatOra) | [#2](https://github.com/challmy/Sharkode/pull/2) · Embedded Tailscale for Android and connection tests. Available on the [experimental branch](https://github.com/challmy/Sharkode/tree/experimental/tailscale) only. |
+| [山川 (@shanchuan1)](https://github.com/shanchuan1) | [#57](https://github.com/challmy/Sharkode/pull/57) · Bilingual pull request template and issue chooser. |
+
 ## Contact and contributing
 
 [Email TYRO](mailto:chtyro@icloud.com) · [Report an issue](https://github.com/challmy/Sharkode/issues/new/choose) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
@@ -397,6 +404,13 @@ git grep -n -E 'example[.]invalid|gateway.*example.*invalid|192[.]0[.]2[.]45|REP
 | [Pion WebRTC](https://github.com/pion/webrtc) · [Pion ICE](https://github.com/pion/ice) | 支持跨平台实时连接与路径探测。[依赖声明](ThirdParty/Peer-NOTICES.txt) · [ICE 许可](Peer/pionice/LICENSE) |
 | [Sparkle](https://github.com/sparkle-project/Sparkle) | macOS 应用更新。[许可文件](ThirdParty/Sparkle-LICENSE) |
 | [Apache ECharts](https://github.com/apache/echarts) · [Tom Select](https://github.com/orchidjs/tom-select) | 管理后台的趋势图和筛选控件。[第三方资源与许可](Web/console-kit/vendor/) |
+
+## 社区贡献者
+
+| 贡献者 | 贡献内容 |
+| --- | --- |
+| [BlanCat (@BlanCatOra)](https://github.com/BlanCatOra) | [#2](https://github.com/challmy/Sharkode/pull/2) · Android 内置 Tailscale 与连接测试，目前仅在[实验分支](https://github.com/challmy/Sharkode/tree/experimental/tailscale)提供。 |
+| [山川 (@shanchuan1)](https://github.com/shanchuan1) | [#57](https://github.com/challmy/Sharkode/pull/57) · 双语 PR 模板与 Issue 分类入口。 |
 
 ## 联系作者
 
