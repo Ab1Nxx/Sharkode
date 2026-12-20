@@ -201,6 +201,7 @@ The sharks on the cover come from the app’s ASCII scene. Here are the projects
 | --- | --- |
 | [BlanCat (@BlanCatOra)](https://github.com/BlanCatOra) | [#2](https://github.com/challmy/Sharkode/pull/2) · Embedded Tailscale for Android and connection tests. Available on the [experimental branch](https://github.com/challmy/Sharkode/tree/experimental/tailscale) only. |
 | [山川 (@shanchuan1)](https://github.com/shanchuan1) | [#57](https://github.com/challmy/Sharkode/pull/57) · Bilingual pull request template and issue chooser. |
+| [@FuzzyLogic112](https://github.com/FuzzyLogic112) | [#58](https://github.com/challmy/Sharkode/pull/58) · Aligned the Chinese and English contribution guides. |
 
 ## Contact and contributing
 
@@ -411,6 +412,7 @@ git grep -n -E 'example[.]invalid|gateway.*example.*invalid|192[.]0[.]2[.]45|REP
 | --- | --- |
 | [BlanCat (@BlanCatOra)](https://github.com/BlanCatOra) | [#2](https://github.com/challmy/Sharkode/pull/2) · Android 内置 Tailscale 与连接测试，目前仅在[实验分支](https://github.com/challmy/Sharkode/tree/experimental/tailscale)提供。 |
 | [山川 (@shanchuan1)](https://github.com/shanchuan1) | [#57](https://github.com/challmy/Sharkode/pull/57) · 双语 PR 模板与 Issue 分类入口。 |
+| [@FuzzyLogic112](https://github.com/FuzzyLogic112) | [#58](https://github.com/challmy/Sharkode/pull/58) · 补齐并对齐中英文贡献指南。 |
 
 ## 联系作者
 
