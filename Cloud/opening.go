@@ -174,6 +174,14 @@ func (g *gateway) countOpening(key, user string, r openingReport, now time.Time)
 		// Use the opening's first report, even for later callbacks across midnight.
 		if r.Kind == "open" {
 			switch metric {
+			case "start", "first", "relayFirst", "promoted":
+				g.watchOpeningLocked(user, o.day, r.Network, metric)
+			case "attempt":
+				if o.seen["relayFirst"] && !o.seen["visible"] && r.Ms >= o.shown && r.Attempt > 1 {
+					g.watchOpeningLocked(user, o.day, r.Network, "retry")
+				}
+			}
+			switch metric {
 			case "start", "directFirst", "relayFirst", "promoted", "first", "outCancel", "outTimeout", "outDecode", "outCapture", "outDenied", "outUnknown":
 				g.countLocked(o.day+"/open15/"+o.slot+"/"+metric, 1)
 			}
@@ -265,6 +273,9 @@ func (g *gateway) countOpening(key, user string, r openingReport, now time.Time)
 		default:
 			count("outUnknown")
 		}
+	}
+	if event == "visible" {
+		m.live.directPicture(user, r.device, now)
 	}
 	if event == "visible" || event == "relayVisible" {
 		if event == "visible" && o.seen["relayFirst"] && r.Ms >= o.shown {

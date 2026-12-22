@@ -129,7 +129,7 @@ struct RadioControl: View {
                         }, move:{ delta in if holding { cancelled = delta < -44 } },
                         up:{ interrupted, duration in
                             let quickEdit = !orb && !interrupted && !cancelled && duration < 0.28 && original.isEmpty && !model.sending
-                            release(discard:interrupted || cancelled || quickEdit)
+                            release(discard:cancelled || quickEdit)
                             if quickEdit { Task { @MainActor in await Task.yield(); openEditor() } }
                         })
                     }
@@ -167,7 +167,13 @@ struct RadioControl: View {
         guard holding else { return }
         holding = false
         if discard { captureTask?.cancel(); voice.stop(); model.draft = original }
-        else if voice.recording { voice.finishPhrase() } else { captureTask?.cancel(); voice.stop(); model.draft = original }
+        else if voice.recording { voice.finishPhrase() }
+        else if !voice.finalizing {
+            // The timer or a disconnected socket may have ended capture
+            // before touch-up. Keep the last transcript, including its prefix.
+            captureTask?.cancel()
+            if voice.preparing { voice.stop() }
+        }
         cancelled = false
         model.preserveDraft()
     }
@@ -218,8 +224,10 @@ private struct RadioShells: View {
     let width, height, sendWidth, splitGap: CGFloat
     let expanded, holding, cancelled: Bool
     @Environment(\.accessibilityReduceTransparency) private var solid
+    @Environment(\.colorScheme) private var scheme
     private var ink: Color {
-        if cancelled { return Color(red: 0.38, green: 0.09, blue: 0.12) }
+        if cancelled { return Color.red }
+        if scheme == .dark { return Color(white:0.18) }
         // Both layouts use 35% of the sRGB interval from black to #1D1D1D.
         return Color(.sRGB, white: 10.0 / 255.0, opacity: 1)
     }
@@ -273,6 +281,8 @@ struct TranscriptBalloon: View {
     let available: CGFloat
     let maximumHeight: CGFloat
     let solid: Bool
+    var dark = false
+    private var ink: Color { dark ? .white : Station.ink }
     let canClear: Bool
     let edit: () -> Void
     let clear: () -> Void
@@ -290,25 +300,26 @@ struct TranscriptBalloon: View {
             transcript(width:measure,height:height)
             if canClear {
                 Button(action:clear) {
-                    Image(systemName:"xmark").font(.system(size:10,weight:.semibold)).foregroundStyle(Station.ink)
-                        .frame(width:23,height:23).background(Station.ink.opacity(0.065),in:Circle())
-                        .overlay { Circle().strokeBorder(Station.ink.opacity(0.15),lineWidth:0.65) }
+                    Image(systemName:"xmark").font(.system(size:10,weight:.semibold)).foregroundStyle(ink)
+                        .frame(width:23,height:23).background(ink.opacity(0.065),in:Circle())
+                        .overlay { Circle().strokeBorder(ink.opacity(0.15),lineWidth:0.65) }
                         .frame(width:44,height:44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityLabel(locale.interfaceText("清除草稿"))
             } else { Color.clear.frame(width:gutter,height:1) }
         }.padding(.bottom,7)
          .background {
-            if solid { BalloonShape().fill(Station.paper) }
+            if dark { BalloonShape().fill(Color(white:0.14)) }
+            else if solid { BalloonShape().fill(Station.paper) }
             else { BalloonShape().fill(.regularMaterial) }
          }
-         .overlay { BalloonShape().stroke(Station.ink.opacity(0.22),lineWidth:0.7).allowsHitTesting(false) }
-         .shadow(color:Station.ink.opacity(0.10),radius:7,y:3)
+         .overlay { BalloonShape().stroke(ink.opacity(0.22),lineWidth:0.7).allowsHitTesting(false) }
+         .shadow(color:ink.opacity(0.10),radius:7,y:3)
     }
     private func transcript(width measure:CGFloat,height:CGFloat) -> some View {
         ScrollViewReader { proxy in
                 ScrollView {
                     VStack(alignment:.leading,spacing:0) {
-                        Text(text).font(.system(size:fontSize)).foregroundStyle(Station.ink)
+                        Text(text).font(.system(size:fontSize)).foregroundStyle(ink)
                             .frame(maxWidth:.infinity,alignment:.leading)
                         Color.clear.frame(height:1).id("tail")
                     }
@@ -355,7 +366,7 @@ struct DraftEditor: View {
     }
 }
 
-private struct PressSurface: UIViewRepresentable {
+struct PressSurface: UIViewRepresentable {
     var haptics: Bool
     var down: () -> Void
     var move: (CGFloat) -> Void
@@ -450,6 +461,24 @@ private struct RecordingGlow: View {
     }
 }
 
+private struct VoiceRim:View {
+    @Environment(\.accessibilityReduceMotion) private var reduce
+    @Environment(\.scenePhase) private var phase
+    let active:Bool
+    // Same stops and four-second orbit as the website download link.
+    private static let spectrum=Gradient(stops:zip([0x5b6470,0x9ba5b3,0xb8dfff,0xffffff,0xc9a8e1,0x616372,0x5b6470],[0,65,110,138,167,210,360]).map { rgb, angle in
+        let color=Color(red:Double(rgb >> 16)/255,green:Double((rgb >> 8)&255)/255,blue:Double(rgb&255)/255)
+        return Gradient.Stop(color:color,location:CGFloat(angle)/360)
+    })
+    var body:some View {
+        TimelineView(.animation(minimumInterval:1.0/30,paused:reduce || phase != .active)) { tick in
+            let turn=reduce ? 0 : tick.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:4)*90
+            Capsule().strokeBorder(AngularGradient(gradient:Self.spectrum,center:.center,angle:.degrees(turn-90)),lineWidth:active ? 2.6:1.9)
+                .shadow(color:.indigo.opacity(active ? 0.35:0.14),radius:4)
+        }
+    }
+}
+
 struct SkyPad:View {
     @ObservedObject var mic:SkyTalk
     @ObservedObject var model:PhoneModel
@@ -466,8 +495,7 @@ struct SkyPad:View {
         .foregroundStyle(.white).padding(.horizontal,orb ? 0:12)
         .frame(maxWidth:orb ? 48:.infinity).frame(height:orb ? 48:(vertical == .compact ? 50:64))
         .background(.black,in:Capsule())
-        .overlay(Capsule().strokeBorder(LinearGradient(colors:[.cyan,.white,.indigo],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:mic.active ? 2:1))
-        .shadow(color:.cyan.opacity(mic.active ? 0.4:0),radius:10)
+        .overlay { VoiceRim(active:mic.active).allowsHitTesting(false) }
         .overlay(alignment:.topTrailing){
             if orb && !mic.status.isEmpty && !mic.active {Text(String(mic.status.prefix(16))).font(.caption).padding(8).background(.regularMaterial,in:Capsule()).fixedSize().offset(y:-40)}
         }

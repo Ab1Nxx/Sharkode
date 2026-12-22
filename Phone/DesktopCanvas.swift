@@ -27,8 +27,66 @@ func desktopSwipe(_ direction:String,windows:Bool)->Gesture {
     return .manualKey("Win|⌃|"+direction)
 }
 
+enum PointerStyle: String, CaseIterable {
+    case black, white, blue
+    var name:String {
+        switch self {case .black:return "经典黑";case .white:return "纯白";case .blue:return "海蓝"}
+    }
+    // Measure the leading edge of the rendered tip once per symbol/size change.
+    // The SF Symbol canvas includes variable optical margins, even before outlining.
+    static func hotSpot(_ shape:String, image:CGImage) -> CGPoint {
+        guard shape == "arrow" || shape == "hand" else {return CGPoint(x:0.5,y:0.5)}
+        let w=image.width,h=image.height
+        guard let mask=CGContext(data:nil,width:w,height:h,bitsPerComponent:8,bytesPerRow:0,
+                                 space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue),
+              let pixels=mask.data?.assumingMemoryBound(to:UInt8.self) else{return .zero}
+        mask.draw(image,in:CGRect(x:0,y:0,width:w,height:h))
+        for y in 0..<h {
+            let row=pixels.advanced(by:y*mask.bytesPerRow)
+            guard let start=(0..<w).first(where:{row[4*$0+3]>=128}) else{continue}
+            var end=start+1
+            while end<w && row[4*end+3]>=128 {end+=1}
+            return CGPoint(x:CGFloat(start+end)/(2*CGFloat(w)),y:(CGFloat(y)+0.5)/CGFloat(h))
+        }
+        return .zero
+    }
+    @MainActor func icon(_ pointerShape:String,scale:CGFloat) -> UIImage {
+        let ink:UIColor = self == .black ? .black : self == .white ? .white : UIColor(red:0.05,green:0.4,blue:0.96,alpha:1)
+        let outline:UIColor = self == .white ? .black : .white
+        let symbol = ["text":"character.cursor.ibeam","hand":"hand.point.up.left.fill",
+                      "horizontal":"arrow.left.and.right","vertical":"arrow.up.and.down",
+                      "grab":"hand.raised.fill","cross":"plus","wait":"hourglass",
+                      "nwse":"arrow.up.left.and.arrow.down.right","nesw":"arrow.up.right.and.arrow.down.left"][pointerShape] ?? "cursorarrow"
+        let config = UIImage.SymbolConfiguration(pointSize:19 * scale, weight:.bold)
+        let image = UIImage(systemName:symbol,withConfiguration:config) ?? UIImage(systemName:"cursorarrow")!
+        let inset:CGFloat = 2
+        let size = CGSize(width:image.size.width+4,height:image.size.height+4)
+        let icon = UIGraphicsImageRenderer(size:size).image { context in
+            let rect = CGRect(origin:CGPoint(x:inset,y:inset),size:image.size)
+            if pointerShape == "text" {
+                let path = UIBezierPath()
+                let x = rect.midX
+                path.move(to:CGPoint(x:x,y:rect.minY)); path.addLine(to:CGPoint(x:x,y:rect.maxY))
+                for y in [rect.minY,rect.maxY] {
+                    path.move(to:CGPoint(x:x-4,y:y)); path.addLine(to:CGPoint(x:x+4,y:y))
+                }
+                path.lineCapStyle = .round
+                outline.setStroke(); path.lineWidth = 3.5; path.stroke()
+                ink.setStroke(); path.lineWidth = 1.5; path.stroke()
+                return
+            }
+            let white = image.withTintColor(outline,renderingMode:.alwaysOriginal)
+            for dx in -1...1 { for dy in -1...1 {white.draw(in:rect.offsetBy(dx:CGFloat(dx),dy:CGFloat(dy)))} }
+            image.withTintColor(ink,renderingMode:.alwaysOriginal).draw(in:rect)
+        }
+        return icon
+    }
+}
+
 /// Keep the last zoom and pan position when a new frame has the same dimensions.
 struct DesktopCanvas: UIViewRepresentable {
+    @AppStorage("localPointerScale") private var pointerScale = 1.0
+    @AppStorage("localPointerStyle") private var pointerStyle = PointerStyle.black
     let image: UIImage
     let videoFeed:CanvasVideoFeed
     let windowTitle: String?
@@ -93,6 +151,7 @@ struct DesktopCanvas: UIViewRepresentable {
         view.fitInside=fitInside
         view.fitEntireScreen=fitEntireScreen
         view.keyboardFit=keyboardFit.progress>0 ? keyboardFit : KeyboardFit()
+        view.configurePointer(pointerStyle, scale:pointerScale)
         view.setFrame(image)
         videoFeed.attach(view)
     }
@@ -225,6 +284,47 @@ struct DesktopCanvas: UIViewRepresentable {
         }
         override func didMoveToWindow() {super.didMoveToWindow();updateFrost()}
         let surface = UIImageView()
+        private let pointer = CALayer()
+        private var pointerPoint: CGPoint?
+        private var pointerShape = ""
+        private var style = PointerStyle.black
+        private var pointerScale:CGFloat = 1
+        func configurePointer(_ selection:PointerStyle,scale:CGFloat) {
+            let value = min(2,max(0.65,scale))
+            guard selection != style || value != pointerScale else {return}
+            style = selection; pointerScale = value
+            let shape = pointerShape
+            pointerShape = ""
+            if !shape.isEmpty { renderPointer(shape) }
+        }
+        func showPointer(_ state: LocalPointer) {
+            guard pointerPoint != state.point || pointerShape != state.shape else { return }
+            pointerPoint = state.point
+            if pointerShape != state.shape {renderPointer(state.shape)}
+            else {placePointer()}
+        }
+        private func renderPointer(_ shape:String) {
+                pointerShape = shape
+                let icon = style.icon(pointerShape,scale:pointerScale)
+                let size = icon.size
+                guard let raster=icon.cgImage else{return}
+                CATransaction.begin(); CATransaction.setDisableActions(true)
+                pointer.contents = raster
+                pointer.bounds = CGRect(origin:.zero,size:size)
+                pointer.anchorPoint = PointerStyle.hotSpot(shape,image:raster)
+                CATransaction.commit()
+            placePointer()
+        }
+        private func placePointer() {
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            defer {CATransaction.commit()}
+            pointer.isHidden = pointerPoint == nil || pointerShape == "hidden"
+            guard let p = pointerPoint else {return}
+            let size = surface.bounds.size
+            pointer.position = CGPoint(x:p.x*size.width,y:p.y*size.height)
+            let scale = 1/max(0.001,zoomScale)
+            pointer.setAffineTransform(CGAffineTransform(scaleX:scale,y:scale))
+        }
         let videoLayer=AVSampleBufferDisplayLayer()
         var fitInside=false { didSet { if fitInside != oldValue {lastBounds = .zero;setNeedsLayout()} } }
         var fitEntireScreen=false
@@ -269,6 +369,7 @@ struct DesktopCanvas: UIViewRepresentable {
             frost.isUserInteractionEnabled=false
             feather.colors=[0.16,0.79,1,1,0.79,0.16].map { UIColor(white:1,alpha:$0).cgColor }
             addSubview(surface);videoLayer.videoGravity = .resize;surface.layer.addSublayer(videoLayer)
+            surface.layer.addSublayer(pointer); pointer.isHidden = true
             let once = DesktopTap(target: self, action: #selector(click(_:)))
             once.delaysTouchesBegan = false
             once.delaysTouchesEnded = false
@@ -351,6 +452,7 @@ struct DesktopCanvas: UIViewRepresentable {
         func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
         func scrollViewDidZoom(_ scrollView: UIScrollView) { centerSurface() }
         private func centerSurface() {
+            placePointer()
             let y = max(0, (bounds.height - contentSize.height) / 2)
             let x = max(0, (bounds.width - contentSize.width) / 2)
             let inset = UIEdgeInsets(top: y, left: x, bottom: y, right: x)
@@ -521,12 +623,16 @@ struct ManualGlassPad: View {
     }
     @Environment(\.verticalSizeClass) private var vertical
     var showKeys = true
+    var availableDeckHeight:CGFloat?
     var keyHeight:CGFloat?
     var previewPinch:DesktopCanvas.PreviewPinch?
     private var macGestures:Bool { model.snapshot?.supportsMacGestures == true || model.snapshot?.hostPlatform == "macos" }
     private var relative:Bool { model.snapshot?.supportsRelativePad == true }
-    private func enqueue(_ event:Gesture) {
+    private func enqueue(_ raw:Gesture) {
         guard model.online else{return}
+        let event = model.videoFeed.project(raw)
+        if case .padRelative("dragMoveTo",_,_) = event,
+           case .padRelative("dragMoveTo",_,_)? = input.queue.last {input.queue.removeLast()}
         if case let .padRelative(kind,dx,dy)=event, (kind=="move" || kind=="wheel" || kind=="dragMove"),
            case let .padRelative(previous,x,y)?=input.queue.last,kind==previous {
             input.queue[input.queue.count-1] = .padRelative(kind,max(-2048,min(2048,x+dx)),max(-2048,min(2048,y+dy)));return
@@ -546,7 +652,7 @@ struct ManualGlassPad: View {
         input.worker=Task { @MainActor in
             defer {input.worker=nil}
             while !input.queue.isEmpty && !Task.isCancelled {
-                if model.sending {try? await Task.sleep(for:.milliseconds(20));continue}
+                if model.sending {try? await Task.sleep(for:.milliseconds(5));continue}
                 let next=input.queue.removeFirst()
                 if let (phase,id)=next.commandHold {
                     if phase == .down {input.command=model.commandSession(id)}
@@ -647,7 +753,8 @@ struct ManualGlassPad: View {
         }.frame(height:height)
     }
     var body:some View {
-        let h:CGFloat = keyHeight ?? (vertical == .compact ? 20:36)
+        let normal:CGFloat = vertical == .compact ? 20:36
+        let h = keyHeight ?? min(normal,max(12,((availableDeckHeight ?? 400)-58)/4.8))
         VStack(spacing:3){
             if showKeys && extended {
             row(["Esc"]+(1...12).map{"F"+String($0)},h*0.8)
@@ -918,9 +1025,9 @@ private struct PadTouches:UIViewRepresentable {
             if p.state == .began {fingers=p.numberOfTouches == 0 ? 2:p.numberOfTouches;wheelRemainder = .zero}
             if p.numberOfTouches>fingers {fingers=p.numberOfTouches;p.setTranslation(.zero,in:p.view)}
             let d=p.translation(in:p.view)
-            if spaces?.multiple != true && (p.state == .changed || p.state == .ended) {
+            if spaces?.multiple != true && (p.state == .began || p.state == .changed || p.state == .ended) {
                 p.setTranslation(.zero,in:p.view)
-                if fingers==1 {pad.move(d)}
+                if fingers==1 && d != .zero {pad.move(d)}
                 else if fingers==2 {
                     wheelRemainder.x += d.x
                     wheelRemainder.y += d.y
@@ -936,6 +1043,17 @@ private struct PadTouches:UIViewRepresentable {
 
 @MainActor final class CanvasVideoFeed {
     private weak var canvas:DesktopCanvas.CanvasView?
+    private var pointer = LocalPointer()
+    func receivePointer(_ sample:PointerSample?) {
+        pointer.receive(sample,now:ProcessInfo.processInfo.systemUptime)
+        canvas?.showPointer(pointer)
+    }
+    func sentPointer(_ id: UUID) { pointer.sent(id) }
+    func project(_ raw:Gesture) -> Gesture {
+        let gesture = pointer.project(raw,now:ProcessInfo.processInfo.systemUptime)
+        canvas?.showPointer(pointer)
+        return gesture
+    }
     private weak var layer:AVSampleBufferDisplayLayer?
     private var latest:CMSampleBuffer?
     private var format:CMVideoFormatDescription?
@@ -991,11 +1109,12 @@ private struct PadTouches:UIViewRepresentable {
     func attach(_ view:DesktopCanvas.CanvasView){
         let next=view.videoLayer
         canvas=view
+        view.showPointer(pointer)
         guard next !== layer else{return}
         layer=next;next.isHidden=latest==nil
         if let latest {next.sampleBufferRenderer.enqueue(latest)}
     }
-    func clear(){ synchronized=false;compressedLayer=nil;latest=nil; format=nil;layer?.sampleBufferRenderer.flush();layer?.isHidden=true }
+    func clear(){ receivePointer(nil);synchronized=false;compressedLayer=nil;latest=nil; format=nil;layer?.sampleBufferRenderer.flush();layer?.isHidden=true }
     func show(_ pixels:CVPixelBuffer){
         if format == nil || !CMVideoFormatDescriptionMatchesImageBuffer(format!,imageBuffer:pixels) {
             var f:CMVideoFormatDescription?

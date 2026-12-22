@@ -817,10 +817,14 @@ func (a *Agent) pingAllCandidates() {
 		if pace && pair.bindingRequestCount > 0 && pair.RequestsReceived() == 0 {
 			interval := 90 * time.Millisecond
 			switch {
-			case pair.bindingRequestCount >= 16:
+			case pair.bindingRequestCount >= 18:
 				interval = 550 * time.Millisecond
-			case pair.bindingRequestCount >= 9:
+			case pair.bindingRequestCount >= 13:
 				interval = 390 * time.Millisecond
+			case pair.bindingRequestCount >= 9:
+				// Two more checks in the same ~800ms while both NAT mappings
+				// are settling. Preserve the late recovery tail.
+				interval = 190 * time.Millisecond
 			}
 			if time.Since(pair.LastRequestSentAt()) < interval {
 				continue
@@ -1321,6 +1325,11 @@ func (a *Agent) replaceRedundantPeerReflexiveCandidates(set []Candidate, cand Ca
 
 // addRemoteCandidate assumes you are holding the lock (must be execute using a.run).
 // Returns true when the candidate is accepted (including duplicates).
+func (a *Agent) allowProbe(local, remote Candidate) bool {
+	policy, ok := a.net.(interface{ AllowICEPair(string, string) bool })
+	return !ok || policy.AllowICEPair(local.Address(), remote.Foundation())
+}
+
 func (a *Agent) addRemoteCandidate(cand Candidate) bool { //nolint:cyclop
 	if !a.shouldAcceptRemoteCandidate(cand) {
 		return false
@@ -1357,7 +1366,7 @@ func (a *Agent) addRemoteCandidate(cand Candidate) bool { //nolint:cyclop
 	if cand.TCPType() != TCPTypePassive {
 		if localCandidates, ok := a.localCandidates[cand.NetworkType()]; ok {
 			for _, localCandidate := range localCandidates {
-				if a.findPair(localCandidate, cand) == nil {
+				if a.allowProbe(localCandidate, cand) && a.findPair(localCandidate, cand) == nil {
 					a.addPair(localCandidate, cand)
 				}
 			}
@@ -1500,7 +1509,9 @@ func (a *Agent) addCandidate(
 		a.localCandidates[cand.NetworkType()] = set
 
 		for _, remoteCandidate := range a.remoteCandidates[cand.NetworkType()] {
-			a.addPair(cand, remoteCandidate)
+			if a.allowProbe(cand, remoteCandidate) {
+				a.addPair(cand, remoteCandidate)
+			}
 		}
 
 		a.requestConnectivityCheck()

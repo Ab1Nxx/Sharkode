@@ -155,7 +155,7 @@ func (g *gateway) taskWatch(w http.ResponseWriter, r *http.Request) {
 		respond(w, map[string]bool{"active": sub.Expires > time.Now().Unix(), "approval": !sub.MuteApproval, "input": !sub.MuteInput, "failure": !sub.MuteFailure, "completed": sub.Completed})
 		return
 	}
-	if !event || !watchID.MatchString(f.ID) || (f.Kind != "running" && f.Kind != "input_required" && f.Kind != "approval" && f.Kind != "turn_finished" && f.Kind != "finished" && f.Kind != "failed") {
+	if !event || !watchID.MatchString(f.ID) || (f.Kind != "running" && f.Kind != "input_required" && f.Kind != "approval" && f.Kind != "turn_failed" && f.Kind != "turn_finished" && f.Kind != "finished" && f.Kind != "failed") {
 		w.WriteHeader(400)
 		return
 	}
@@ -204,7 +204,7 @@ func (g *gateway) taskWatch(w http.ResponseWriter, r *http.Request) {
 			source = sub.Source
 		}
 		title := watchAlertTitle(f.Kind, source)
-		msg := map[string]string{"input_required": "点开任务，补充信息后继续。", "turn_finished": "点开查看这轮回复。", "approval": "点开查看请求，再决定是否允许。", "finished": "点开查看运行结果。", "failed": "点开查看错误信息。"}[f.Kind]
+		msg := map[string]string{"input_required": "点开任务，补充信息后继续。", "turn_finished": "点开查看这轮回复。", "approval": "点开查看请求，再决定是否允许。", "finished": "点开查看运行结果。", "turn_failed": "点开查看本轮失败原因。", "failed": "点开查看错误信息。"}[f.Kind]
 		body, _ := json.Marshal(map[string]any{"aps": map[string]any{"alert": map[string]string{"title": title, "body": msg}, "sound": "default"}, "device": dev, "window": sub.Window, "task": task, "kind": f.Kind, "eventID": f.ID, "source": source})
 		req, _ := http.NewRequestWithContext(r.Context(), "POST", origin+"/3/device/"+sub.Token, bytes.NewReader(body))
 		req.Header.Set("authorization", "bearer "+auth)
@@ -301,7 +301,7 @@ func (s watchRecord) enabled(kind string) bool {
 		return !s.MuteApproval
 	case "input_required":
 		return !s.MuteInput
-	case "failed":
+	case "failed", "turn_failed":
 		return !s.MuteFailure
 	case "finished", "turn_finished":
 		return s.Completed
@@ -332,7 +332,7 @@ func watchSource(raw string) string {
 }
 
 func watchAlertTitle(kind, source string) string {
-	title := map[string]string{"input_required": "💬 需要你回答", "turn_finished": "✅ 本轮回复已完成", "approval": "✋ 等你审批", "finished": "✅ 命令已完成", "failed": "⚠️ 命令执行失败"}[kind]
+	title := map[string]string{"input_required": "💬 需要你回答", "turn_finished": "✅ 本轮回复已完成", "approval": "✋ 等你审批", "finished": "✅ 命令已完成", "turn_failed": "⚠️ 本轮任务失败", "failed": "⚠️ 命令执行失败"}[kind]
 	if source == "" {
 		return title
 	}

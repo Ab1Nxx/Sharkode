@@ -386,10 +386,14 @@ func (g *gateway) route(w http.ResponseWriter, r *http.Request) {
 						kind = "pull"
 					}
 					if kind != "open" {
+						g.watchRelay(user, id, start, time.Now())
 						g.tallyRelay(user, id, int64(n), false, time.Now())
 					}
 					g.routes.live.observeReply(user, id, tag, int64(n), kind, start)
 				} else {
+					if tag == "direct" {
+						g.watchSample(user, id, true, true, time.Now())
+					}
 					g.routes.live.record(user, id, tag)
 				}
 			}
@@ -445,6 +449,7 @@ func (g *gateway) handler() http.Handler {
 	mux.HandleFunc("POST /v1/watch/{device}/{task}/{op}", g.taskWatch)
 	mux.HandleFunc("POST /v1/system-notices/subscription", g.noticeSubscription)
 	mux.HandleFunc("POST /v1/watch/{device}/windows", g.watchedWindows)
+	mux.HandleFunc("POST /v1/voice-usage", g.voiceUsage)
 	mux.HandleFunc("POST /v1/feedback", g.feedback)
 	mux.HandleFunc("POST /v1/feedback/history", g.feedback)
 	mux.HandleFunc("POST /v1/support", g.submitSupport)

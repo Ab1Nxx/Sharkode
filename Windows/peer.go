@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"sharkode/peer"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -62,10 +63,14 @@ type mediaRequest struct {
 	MediaWindow, Selection, Quality           string
 	HoldSeconds                               int `json:"holdSeconds,omitempty"`
 	CompactVideo, PaceVideo, PrioritizeFrames bool
+	LocalPointer                              bool `json:"localPointer,omitempty"`
 }
 type pacedVideoKey struct{}
 
 func (m mediaRequest) videoContext(ctx context.Context) context.Context {
+	if m.LocalPointer {
+		ctx = context.WithValue(ctx, localPointerKey{}, true)
+	}
 	q := m.Quality
 	if m.PrioritizeFrames && m.CompactVideo && !m.PaceVideo && (q == "relay-low" || q == "auto" || q == "smooth") {
 		return context.WithValue(ctx, qualityKey{}, "direct-fast")
@@ -133,6 +138,8 @@ func (s *peerSession) run(h *host, p *peer.Link, accounts ...profile) {
 func (s *peerSession) runMedia(h *host, p *peer.Link, media mediaRequest, accounts ...profile) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	var display atomic.Bool
+	go receiveSky(ctx, p, &h.sky, func() bool { return display.Load() && s.valid(p) })
 	changes := make(chan mediaRequest, 1)
 	if media.Selection != "" {
 		go func() {
@@ -229,6 +236,7 @@ func (s *peerSession) runMedia(h *host, p *peer.Link, media mediaRequest, accoun
 				err := p.WriteVideo(meta, avcc, int64(t*90000))
 				writeFailed = err != nil
 				if err == nil {
+					display.Store(isDisplay(active.MediaWindow))
 					p.SetSpeakerAllowed(true)
 					h.recordVideoPath("点对点直连")
 				}
@@ -246,6 +254,7 @@ func (s *peerSession) runMedia(h *host, p *peer.Link, media mediaRequest, accoun
 		case next, ok := <-changes:
 			stop()
 			<-done
+			display.Store(false)
 			if !ok {
 				return
 			}

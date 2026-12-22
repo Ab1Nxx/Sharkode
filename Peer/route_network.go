@@ -49,6 +49,8 @@ type routeNet struct {
 	*pathPlanner
 	interfaces []*transport.Interface
 	overlay    map[netip.Addr]bool
+	embedded   tailnetOverlay
+	owned      map[netip.Addr]bool
 	preference string
 	primary    string
 
@@ -104,7 +106,7 @@ func (r *routeNet) resolveDiscovery(network, address string) (*net.UDPAddr, erro
 			if got.err == nil {
 				// Some proxy DNS resolvers hand out benchmarking addresses for
 				// domains. Keep OS routing, but use our known UDP endpoint.
-				if network == "udp4" && address == primaryDNS && got.addr != nil && (synthetic4.Contains(got.addr.AddrPort().Addr().Unmap()) || r.fullHost && !publicMapping(got.addr.AddrPort().Addr())) {
+				if network == "udp4" && address == primaryDNS && got.addr != nil && (synthetic4.Contains(got.addr.AddrPort().Addr().Unmap()) || (r.fullHost || r.cellular) && !publicMapping(got.addr.AddrPort().Addr())) {
 					return base.ResolveUDPAddr(network, primaryIPv4)
 				}
 				return got.addr, nil
@@ -206,6 +208,18 @@ func networkForLink(base transport.Net, prefix string, policy *pathPlanner) (*ro
 		return nil, err
 	}
 	r := &routeNet{Net: base, pathPlanner: policy, overlay: make(map[netip.Addr]bool)}
+	if prefix == "" {
+		node := currentOverlay()
+		if iface := tailnetInterface(node); iface != nil {
+			r.embedded, r.owned = node, make(map[netip.Addr]bool)
+			addrs, _ := iface.Addrs()
+			for _, addr := range addrs {
+				ip := interfaceIP(addr)
+				r.owned[ip], r.overlay[ip] = true, true
+			}
+			r.interfaces = append(r.interfaces, iface)
+		}
+	}
 	for _, iface := range linkInterfaces(all, prefix) {
 		name := strings.ToLower(iface.Name)
 		if strings.HasPrefix(name, "awdl") || strings.HasPrefix(name, "llw") {
@@ -235,7 +249,7 @@ func networkForLink(base transport.Net, prefix string, policy *pathPlanner) (*ro
 		filtered := transport.NewInterface(iface.Interface)
 		for _, addr := range addrs {
 			ip := interfaceIP(addr)
-			if overlayAddress(ip) {
+			if overlayAddress(ip) && !r.owned[ip] {
 				filtered.AddAddress(addr)
 				r.overlay[ip] = true
 			}
@@ -261,6 +275,13 @@ func (c meshSocket) WriteTo(b []byte, dst net.Addr) (int, error) {
 }
 
 func (r *routeNet) ListenUDP(network string, addr *net.UDPAddr) (transport.UDPConn, error) {
+	if addr != nil && r.owned[addr.AddrPort().Addr().Unmap()] {
+		c, err := r.embedded.listenUDP(network, addr)
+		if err != nil {
+			return nil, err
+		}
+		return meshSocket{c}, nil
+	}
 	c, e := r.Net.ListenUDP(network, addr)
 	if e == nil && addr != nil && r.overlay[addr.AddrPort().Addr().Unmap()] {
 		return meshSocket{c}, nil

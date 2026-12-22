@@ -15,6 +15,7 @@ type routeSample struct {
 	viewer, failure string
 }
 type routeMeter struct {
+	watch         map[string]watchPoint
 	relaySpans    map[string][]deliverySpan
 	usageDay      string
 	recentRelay   map[string]time.Time
@@ -195,6 +196,14 @@ func (g *gateway) routeEvent(w http.ResponseWriter, r *http.Request) {
 		}
 		if !s.confirmed && s.failure == "" {
 			s.failure = phase
+			if m.usage == nil {
+				m.usage = map[string]relayTotals{}
+			}
+			wk := g.watchKey(s.day, u)
+			v := m.usage[wk]
+			v.FailureAt = now.Unix()
+			v.Failure = phase
+			m.usage[wk] = v
 			g.countLocked(s.day+"/"+phase, 1)
 			m.sessions[k] = s
 		}
@@ -255,6 +264,8 @@ func (g *gateway) routeEvent(w http.ResponseWriter, r *http.Request) {
 	m.Unlock()
 	if add && phase == "direct" {
 		// Older viewers report the first decoded frame but do not tag lease renewals.
+		g.watchSample(u, r.PathValue("device"), true, false, time.Now())
+		m.live.directPicture(u, r.PathValue("device"), now)
 		m.live.record(u, r.PathValue("device"), "direct")
 
 	}

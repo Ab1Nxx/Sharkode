@@ -65,6 +65,10 @@ func islandRequest(ctx context.Context, sub watchRecord, kind, source, id, auth 
 	if (kind == "finished" || kind == "failed") && reg.Count == 1 {
 		event = "end"
 	}
+	// Existing widgets understand failed. A failed turn keeps its subscription alive.
+	if kind == "turn_failed" {
+		kind = "failed"
+	}
 	state := map[string]any{"watchedCount": reg.Count, "delivered": reg.Started, "sources": app, "eventKind": kind, "eventID": id, "eventSource": app}
 	aps := map[string]any{"event": event, "timestamp": now.Unix(), "content-state": state}
 	if event == "end" {

@@ -84,11 +84,17 @@ public final class TaskAlerts extends Service {
             });
         }else showSettings(app);
     }
+    static String taskHandle(JSONObject w) {
+        String handle=w.optString("watchHandle");
+        if(handle.matches("[a-f0-9]{32}"))return handle;
+        java.util.regex.Matcher m=java.util.regex.Pattern.compile("Sharkode ([a-f0-9]{32})(?![a-f0-9])").matcher(w.optString("title"));
+        return m.find()?m.group(1):"";
+    }
     private static void showSettings(Main app){
         String task="",source=app.targetName();final String window=app.target;
         for(int i=0;i<app.windows.length();i++){
             JSONObject w=app.windows.optJSONObject(i);
-            if(w!=null&&window.equals(w.optString("id"))){task=w.optString("watchHandle");break;}
+            if(w!=null&&window.equals(w.optString("id"))){task=taskHandle(w);break;}
         }
         if(!task.matches("[a-f0-9]{32}")){app.note("请在窗口列表中选择支持任务提醒的 AI 窗口");return;}
         HostClient host=app.host;String id=host.deviceId();final String handle=task;
@@ -129,6 +135,9 @@ public final class TaskAlerts extends Service {
                         app.main.post(()->{
                             if(app.isDestroyed()||app.host!=host)return;
                             setSymbol(app,id,window,enabled);
+                            String k="canvas.window."+id+"."+window;
+                            if(enabled)prefs(app).edit().putString(k,handle).apply();
+                            else prefs(app).edit().remove(k).apply();
                             if(enabled)track(app,id,true);
                             if(!app.paused)resume(app);
                             dialog.dismiss();

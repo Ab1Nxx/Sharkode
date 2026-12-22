@@ -50,6 +50,21 @@ func TestAndroidWatchReceivesHostEventAlongsideApple(t *testing.T) {
 	if other := request(android+"poll", `{"install":"`+strings.Repeat("e", 32)+`"}`); strings.Contains(other, "W1") {
 		t.Fatal("wrong installation received task")
 	}
+	request(android+"set", "{"+params+`,"Input":true,"Approval":true,"Failure":true,"Completed":true,"Window":"W1"}`)
+	for i, kind := range []string{"approval", "turn_failed", "turn_finished"} {
+		event := `{"ID":"` + strings.Repeat(string(rune('1'+i)), 32) + `","kind":"` + kind + `"}`
+		for j := 0; j < 2; j++ {
+			request("watch/"+device+"/"+task+"/event", event)
+		}
+	}
+	if err := json.Unmarshal([]byte(request(android+"poll", "{"+params+"}")), &poll); err != nil || !poll.Active || len(poll.Events) != 4 || poll.Events[2].Kind != "turn_failed" || poll.Events[3].Kind != "turn_finished" {
+		t.Fatal(err, poll)
+	}
+	request("watch/"+device+"/"+task+"/event", `{"ID":"`+strings.Repeat("9", 32)+`","kind":"failed"}`)
+	if s := request("watch/"+device+"/windows", "{}"); strings.Contains(s, "W1") {
+		t.Fatal("terminal watch still active")
+	}
+	request(android+"set", "{"+params+`,"Input":true,"Window":"W1"}`)
 	request(android+"set", "{"+params+"}")
 	if s := request("watch/"+device+"/windows", "{}"); strings.Contains(s, "W1") {
 		t.Fatal(s)

@@ -1,3 +1,4 @@
+import UIKit
 import AVFoundation
 import SwiftUI
 import Accelerate
@@ -34,7 +35,33 @@ private final class PhraseAudio: @unchecked Sendable {
 
 }
 
+enum SpeechLimit {
+    static let seconds = 80
+    static let frames = UInt32(seconds * 50) // 20 ms PCM
+    static let warningStart = seconds - 10
+
+    @MainActor static func timer(_ update: @escaping @MainActor (Int) -> Void) -> Task<Void,Never> {
+        let start = ContinuousClock.now
+        return Task {
+            var next = warningStart
+            while next <= seconds {
+                do { try await Task.sleep(until:start.advanced(by:.seconds(next)), clock:.continuous) }
+                catch { return }
+                guard !Task.isCancelled else { return }
+                let elapsed = max(next, Int(start.duration(to:.now).components.seconds))
+                let left = max(0, seconds - elapsed)
+                update(left)
+                if left > 0, UserDefaults.standard.object(forKey:"stationHaptics") as? Bool ?? true {
+                    UIImpactFeedbackGenerator(style:.heavy).impactOccurred()
+                }
+                next = elapsed + 1
+            }
+        }
+    }
+}
+
 @MainActor final class Voice:ObservableObject {
+    @Published private(set) var remaining = 0
     @Published var recording=false
     @Published var preparing=false
     @Published var finalizing=false
@@ -60,7 +87,7 @@ private final class PhraseAudio: @unchecked Sendable {
             guard let url=parts.url else{throw LinkError("服务器地址无效。")}
             var request=URLRequest(url:url);request.setValue("Bearer "+account.token,forHTTPHeaderField:"Authorization")
             let session=AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord,mode:.measurement,options:[.mixWithOthers,.defaultToSpeaker]);try session.setActive(true)
+            try session.setCategory(.playAndRecord,mode:.measurement,options:[.mixWithOthers,.defaultToSpeaker]);try? session.setAllowHapticsAndSystemSoundsDuringRecording(true);try session.setActive(true)
             let node=engine.inputNode,format=node.outputFormat(forBus:0)
             guard format.sampleRate>0,format.channelCount>0 else{throw LinkError("当前没有可用麦克风。")}
             let (audio,pipe)=AsyncThrowingStream<Data,Error>.makeStream(bufferingPolicy:.bufferingOldest(200))
@@ -89,16 +116,23 @@ private final class PhraseAudio: @unchecked Sendable {
                     if r.done{stop();if r.text.isEmpty{note="未识别到语音，请再试一次。"};return}
                 }}catch{failed(id)}
             }
-            timeout=Task{do{try await Task.sleep(for:.seconds(89));if generation==id{finishPhrase()}}catch{}}
+            timeout=SpeechLimit.timer { [weak self] left in
+                guard let self, self.generation == id, self.recording else { return }
+                self.remaining = left
+                if left == 0 {
+                    self.finishPhrase()
+                    self.note = "已录满 80 秒，松手后可继续按住补充。"
+                }
+            }
         }catch{failed(id)}
     }
     func finishPhrase(){
-        guard recording else{return};endMic();recording=false;preparing=true;finalizing=true;chunks?.finish()
+        guard recording else{return};remaining=0;endMic();recording=false;preparing=true;finalizing=true;chunks?.finish()
         let id=generation;timeout?.cancel();timeout=Task{do{try await Task.sleep(for:.seconds(10));failed(id)}catch{}}
     }
     private func failed(_ id:UUID){guard generation==id else{return};stop();note="实时语音识别未完成，已保留现有文字。"}
     private func endMic(){if engine.isRunning{engine.stop()};if tapped{engine.inputNode.removeTap(onBus:0);tapped=false};try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation)}
-    func stop(){generation=UUID();endMic();sender?.cancel();receiver?.cancel();timeout?.cancel();chunks?.finish();socket?.cancel(with:.goingAway,reason:nil);socket=nil;chunks=nil;sender=nil;receiver=nil;timeout=nil;preparing=false;recording=false;finalizing=false;levels=Array(repeating:0,count:7)}
+    func stop(){remaining=0;generation=UUID();endMic();sender?.cancel();receiver?.cancel();timeout?.cancel();chunks?.finish();socket?.cancel(with:.goingAway,reason:nil);socket=nil;chunks=nil;sender=nil;receiver=nil;timeout=nil;preparing=false;recording=false;finalizing=false;levels=Array(repeating:0,count:7)}
 }
 
 #if canImport(SharkPeer)
@@ -160,18 +194,18 @@ import CryptoKit
             try Task.checkCancellation()
             let message:String
             if let route=routes[device] {
-                guard route.supported else {throw LinkError("Mac 未提供传音功能，请更新 Mac 端")}
+                guard route.supported else {throw LinkError("请更新电脑端以使用传音")}
                 if !route.opened, retried !== route {retried=route;route.open()}
                 if route.link.micReady() {return route.link}
-                if ContinuousClock.now>=deadline {throw LinkError("传音通道未就绪，请重新连接 Mac")}
+                if ContinuousClock.now>=deadline {throw LinkError("传音通道未就绪，请重新连接电脑")}
                 message="已直连，正在连接传音通道"
             } else {
                 if !nudged,let timer=backoff[device] {nudged=true;timer.cancel()}
                 let relayed=relay[device] != nil
                 if ContinuousClock.now>=deadline {
-                    throw LinkError(relayed ? "画面正在中转，传音需直连，请切换网络" : "未能直连 Mac，请检查网络后重试")
+                    throw LinkError(relayed ? "画面正在中转，传音需直连，请切换网络" : "未能直连电脑，请检查网络后重试")
                 }
-                message=relayed ? "画面正在中转，正在尝试直连" : "正在直连 Mac"
+                message=relayed ? "画面正在中转，正在尝试直连" : "正在直连电脑"
             }
             if last != message {status(message);last=message}
             try await Task.sleep(for:.milliseconds(80))
@@ -206,8 +240,8 @@ private struct SkyReceipt {
     var granted=false
     var heard=false
     var interruption:String {
-        if heard {return "传音中断，Mac 已收到部分语音，请核对结果"}
-        return granted ? "未收到音频回执，请先核对结果":"Mac 未响应传音请求"
+        if heard {return "传音中断，电脑已收到部分语音，请核对结果"}
+        return granted ? "未收到音频回执，请先核对结果":"电脑未响应传音请求"
     }
     mutating func confirm(audio:Bool,at now:ContinuousClock.Instant = .now) {
         last=now
@@ -222,8 +256,33 @@ private struct SkyReceipt {
 }
 
 @MainActor final class SkyTalk:ObservableObject {
+    var usageAccount:CloudAccount?
+    private var actionID="", pendingID=""
+    private var pressedAt=ContinuousClock.now, submittedAt=ContinuousClock.now
+    private func usage(_ stage:String,_ id:String,since:ContinuousClock.Instant?=nil) {
+        guard let account=usageAccount,!id.isEmpty else{return}
+        let elapsed=since.map { $0.duration(to:.now).components }
+        let ms=elapsed.map { min(600000,max(1,$0.seconds*1000+$0.attoseconds/1_000_000_000_000_000)) } ?? 0
+        let mode=pilot ? "pilot":"skydive"
+        Task(priority:.utility) {
+            guard let data=try? JSONSerialization.data(withJSONObject:["mode":mode,"stage":stage,"id":id,"ms":ms]) else{return}
+            _=try? await account.post("voice-usage",data:data,timeout:4)
+        }
+    }
+    private func outcome(_ stage:String){
+        usage(stage,pendingID,since:submittedAt)
+        pendingID=""
+    }
+    var windowsHost=false
     @Published var setup:String?
     @Published private(set) var pilot=false
+    @Published private(set) var pilotReply = ""
+    private var lastPilotReply = ""
+    private func presentPilot(_ text:String) {
+        guard !text.isEmpty, lastPilotReply != text else { return }
+        lastPilotReply = text
+        pilotReply = text
+    }
     var prompt:String {pilot ? "按住 · Pilot":"按住 · Skydive"}
     var actionTitle:String {enabled ? (pilot ? "退出 Pilot":"退出实时传音"):"语音控制"}
     private var ready=false
@@ -242,23 +301,46 @@ private struct SkyReceipt {
         idle=Task { [weak self] in
             var last=ContinuousClock.now
             var next=last
+            var pages = PilotReplyPages.Reader()
+            var extended = true
+            var unanswered = 0
+            var completedPages = false
             while !Task.isCancelled {
                 guard self?.modeID==id,self?.session==nil else{return}
                 guard SkyRoute.current(device,link),last.duration(to:.now) < .seconds(5) else {break}
                 if ContinuousClock.now >= next {
-                    try? link.sendMic(Data([31])+id)
+                    var poll = Data([31])+id
+                    if extended { poll.append(pages.next) }
+                    try? link.sendMic(poll)
+                    unanswered += 1
+                    if unanswered >= 2 && pages.next == 0 { extended = false }
                     next=ContinuousClock.now.advanced(by:.milliseconds(650))
                 }
                 guard let d=try? await Task.detached(operation:{try link.readMic(80)}).value else {break}
                 guard !Task.isCancelled,let self,self.modeID==id else{return}
                 guard d.count>=17,Data(d[1..<17])==id else {continue}
                 last = .now
-                let message=String(decoding:d.dropFirst(17),as:UTF8.self)
-                switch d.first {
+                unanswered = 0
+                var kind = d[0]
+                var message = String(decoding:d.dropFirst(17),as:UTF8.self)
+                if kind == 37 {
+                    extended = true
+                    if completedPages { continue }
+                    let packet = Data([kind]) + d.dropFirst(17)
+                    next = .now
+                    guard let result = pages.read(packet) else { continue }
+                    (kind,message) = result
+                    completedPages = true
+                    next = ContinuousClock.now.advanced(by:.milliseconds(650))
+                }
+                switch kind {
                 case 32: if ContinuousClock.now >= self.keepErrorUntil {self.status=self.prompt}
                 case 33: self.status="Pilot 正在处理"
-                case 34: self.status="已完成 · 按住继续"
-                case 35,36: self.status=message.isEmpty ? "请按住重说":message
+                case 34,35,36:
+                    self.status=self.prompt
+                    guard !self.pendingID.isEmpty else {continue}
+                    self.outcome(kind == 34 ? "done" : kind == 35 ? "failed":"input")
+                    self.presentPilot(message.isEmpty ? (kind == 34 ? "已完成":"请按住重说") : message)
                 case 30,4: self.exitMode();return
                 default:continue
                 }
@@ -274,12 +356,18 @@ private struct SkyReceipt {
     }
     func guide(_ reason:String,_ device:UUID?) {
         let number=device.flatMap{Self.identity($0)}.map{SHA256.hash(data:$0).prefix(4).map{String(format:"%02X",$0)}.joined()}
-        stop("请检查 Mac 配置")
+        stop("请检查电脑配置")
+        if windowsHost && !pilot {
+            setup=reason+"\n\n在 Windows 的 Sharkode 设置中允许实时传音，安装 VB-CABLE 并重启。打开 ChatGPT → Skydive，选择 CABLE Output 作为麦克风。"
+            return
+        }
         if pilot {retry=true;setup=reason+"\n\n在 Mac 打开「设置 → 连接与隐私 → Sharkode Pilot」，确认模型、开关和手机传音权限。";return}
         setup=reason+"\n\n在 Mac 打开 Sharkode → 设置 → Skydive 实时传音，按提示完成配置。"+(number.map{"\n本机识别码 · "+$0} ?? "")
     }
     @Published var enabled=false
     @Published var status=""
+    @Published private(set) var remaining = 0
+    private var limitTimer:Task<Void,Never>?
     @Published var active=false
     @Published var power:Float=0
     private var session:Task<Void,Never>?
@@ -292,9 +380,11 @@ private struct SkyReceipt {
     private var modeID:Data?
     private weak var modeLink:PeerLink?
     func exitMode(){
+        pendingID=""
         let end:UInt8=pilot ? 24:12
         ready=false;retry=false;idle?.cancel();idle=nil;enabled=false
         stop()
+        pilotReply="";lastPilotReply=""
         pilot=false;setup=nil;routeDevice=nil
         let previous=modeID,connection=modeLink
         modeID=nil;modeLink=nil
@@ -311,10 +401,13 @@ private struct SkyReceipt {
     func prepare(_ device:UUID?,pilot:Bool=false) {
         if self.pilot {exitMode()}
         stop()
-        self.pilot=pilot;routeDevice=device;retry=false;keepErrorUntil = .now
+        let entry=UUID().uuidString.replacingOccurrences(of:"-",with:"")
+        self.pilot=pilot
+        usage("open",entry)
+        routeDevice=device;retry=false;keepErrorUntil = .now
         enabled=true
         modeID=nil;modeLink=nil
-        guard let device else {status="请先连接 Mac";return}
+        guard let device else {status="请先连接电脑";return}
         status=pilot ? "正在唤醒 Pilot":"正在检查 Skydive"
         var uuid=UUID().uuid
         let id=withUnsafeBytes(of:&uuid){Data($0)}
@@ -339,14 +432,15 @@ private struct SkyReceipt {
                     guard SkyRoute.current(device,p) else {throw LinkError("直连已切换，请按住重试")}
                     guard reply.count==17, Data(reply.dropFirst())==id else {continue}
                     switch reply.first {
-                    case 21 where pilot: ready=true;status=prompt;watch()
+                    case 21 where pilot: usage("ready",entry);ready=true;status=prompt;watch()
                     case 25: guide("Mac 尚未允许手机唤醒 Pilot。",device)
                     case 26: guide("请在 Mac 上保存模型配置。",device)
                     case 27: guide("Pilot 正在使用中，或停止快捷键被占用。",device)
-                    case 11 where !pilot: status=prompt
+                    case 11 where !pilot: usage("ready",entry);status=prompt
                     case 4: guide("这台 iPhone 尚未获得传音授权。",device)
-                    case 6: guide("请先在 Mac 的 ChatGPT 中启用 Skydive。",device)
-                    case 7: guide("请检查实时音频组件、48 kHz 格式及扬声器。",device)
+                    case 5: guide("无法打开虚拟音频设备。",device)
+                    case 6: guide("请先在电脑的 ChatGPT 中启用 Skydive。",device)
+                    case 7: guide(windowsHost ? "没有找到唯一可用的 CABLE Input。":"请检查实时音频组件、48 kHz 格式及扬声器。",device)
                     default: continue
                     }
                     return
@@ -361,11 +455,14 @@ private struct SkyReceipt {
     func stop(_ message:String="",commit:Bool=false){
         // Replacing the compact pad with the fullscreen pad cancels a hold only.
         if pilot && enabled && session == nil && (message.isEmpty || commit) {return}
+        limitTimer?.cancel();limitTimer=nil;remaining=0
         let submit=pilot && active && commit && frames>0
         preparation?.cancel()
         session?.cancel();session=nil
         if let peer {
             if submit {
+                pendingID=actionID;submittedAt = .now
+                usage("submit",pendingID)
                 let finish=Data([23])+token+Self.index(frames)
                 for _ in 0..<3 {try? peer.sendMic(finish)}
             } else {try? peer.sendMic(Data([3])+token)}
@@ -374,7 +471,8 @@ private struct SkyReceipt {
         if let engine {engine.inputNode.removeTap(onBus:0);engine.stop();self.engine=nil}
         if ownsSession {try? AVAudioSession.sharedInstance().setActive(false,options:.notifyOthersOnDeactivation);ownsSession=false}
         if pilot && !message.isEmpty {keepErrorUntil=ContinuousClock.now.advanced(by:.seconds(4))}
-        active=false;status=submit ? "Pilot 正在处理":message;power=0;frames=0
+        if pilot && !message.isEmpty { presentPilot(message) }
+        active=false;status=submit ? "Pilot 正在处理":(pilot ? prompt : message);power=0;frames=0
         watch()
     }
     func begin(_ device:UUID?){
@@ -383,14 +481,19 @@ private struct SkyReceipt {
             if retry && setup==nil {prepare(device,pilot:true)}
             return
         }
+        pilotReply="";lastPilotReply=""
         let monitoring=idle
         monitoring?.cancel();idle=nil
         let checking=preparation
         checking?.cancel()
-        guard let device else {if pilot {exitMode()};status="请先连接 Mac";return}
+        guard let device else {if pilot {exitMode()};status="请先连接电脑";return}
         var uuid=UUID().uuid
         let id=withUnsafeBytes(of:&uuid){Data($0)}
         keepErrorUntil = .now
+        pendingID=""
+        actionID=UUID().uuidString.replacingOccurrences(of:"-",with:"")
+        pressedAt = .now
+        usage("press",actionID)
         token=id;status="正在连接麦克风"
         session=Task {
             var receipt=SkyReceipt()
@@ -408,6 +511,7 @@ private struct SkyReceipt {
                 let audio=AVAudioSession.sharedInstance()
                 try audio.setCategory(.playAndRecord,mode:.measurement,options:[.mixWithOthers,.defaultToSpeaker])
                 stage="无法启用手机麦克风"
+                if pilot {try? audio.setAllowHapticsAndSystemSoundsDuringRecording(true)}
                 try audio.setActive(true);ownsSession=true
                 let recorder=AVAudioEngine(), input=recorder.inputNode, fmt=input.outputFormat(forBus:0)
                 guard fmt.sampleRate>0,fmt.channelCount>0 else {throw LinkError("麦克风不可用")}
@@ -425,6 +529,13 @@ private struct SkyReceipt {
                 engine=recorder
                 stage="手机录音启动失败"
                 try recorder.start()
+                if pilot {
+                    limitTimer=SpeechLimit.timer { [weak self] left in
+                        guard let self, self.token == id else {return}
+                        self.remaining=left
+                        if left == 0 {self.stop(commit:true)}
+                    }
+                }
                 try Task.checkCancellation()
                 stage="传音请求发送失败"
                 peer=p
@@ -436,7 +547,7 @@ private struct SkyReceipt {
                     try p.sendMic(Data([1])+id)
                     modeID=id;modeLink=p
                 }
-                status="等待 Mac 确认"
+                status="等待电脑确认"
                 receipt=SkyReceipt()
                 let listener=Task { @MainActor in
                     while !Task.isCancelled {
@@ -446,12 +557,12 @@ private struct SkyReceipt {
                         if msg.count==17,Data(msg.dropFirst())==id {
                             switch msg.first {
                             case 2: receipt.confirm(audio:false);self.status="传音已连接"
-                            case 9: receipt.confirm(audio:true);if !self.active { self.active=true;self.status=self.pilot ? "正在听 · 松手执行":"正在传音" }
+                            case 9: receipt.confirm(audio:true);if !self.active { self.usage("heard",self.actionID,since:self.pressedAt);self.active=true;self.status=self.pilot ? "正在听 · 松手执行":"正在传音" }
                             case 29:self.stop("Mac 未收到完整语音，请重说");return
                             case 30:self.exitMode();return
-                            case 5:self.guide("请检查 Mac 虚拟声卡和扬声器。",device);return
-                            case 6:self.guide("请先在 Mac 的 ChatGPT 中启用 Skydive。",device);return
-                            case 7:self.guide("请检查音频组件是否为 48 kHz。",device);return
+                            case 5:self.guide("请检查电脑虚拟声卡。",device);return
+                            case 6:self.guide("请先在电脑的 ChatGPT 中启用 Skydive。",device);return
+                            case 7:self.guide(self.windowsHost ? "没有找到唯一可用的 CABLE Input。":"请检查音频组件是否为 48 kHz。",device);return
                             default:self.guide("这台 iPhone 尚未获得传音授权。",device);return
                             }
                         }
@@ -468,7 +579,7 @@ private struct SkyReceipt {
                     pending.append(b)
                     if pilot {
                         // Never discard the first syllables while waiting for the Mac.
-                        guard pending.count<=64000 else {stop("Mac 响应超时，请重说");return}
+                        guard pending.count<=64000 else {stop("电脑响应超时，请重说");return}
                         if !receipt.granted {continue}
                     } else {
                         if !receipt.granted {pending=Data(pending.suffix(2560));continue}
@@ -483,7 +594,11 @@ private struct SkyReceipt {
                             if pilot {stop("语音发送拥堵，请重说");return}
                             continue
                         }
-                        if pilot {frames+=1}
+                        guard token == id, !Task.isCancelled else {return}
+                        if pilot {
+                            frames+=1
+                            if frames >= SpeechLimit.frames {stop(commit:true);return}
+                        }
                         tick+=1
                         if tick%3==0 {power=bytes.withUnsafeBytes{raw in min(1,Float(raw.bindMemory(to:Int16.self).map{abs(Int($0))}.max() ?? 0)/10000)}}
                     }

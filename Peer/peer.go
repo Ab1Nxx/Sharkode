@@ -26,6 +26,7 @@ type Link struct {
 	passive      *tcpBackup
 	speaker      speakerLane
 	network      *routeNet
+	manual       tailnetTarget
 	wire         wireStats
 	updates      exchangeState
 	gatherOnce   sync.Once
@@ -139,22 +140,22 @@ func configuredLink(stun, ifacePrefix, preference string, thorough bool, base tr
 	}
 	s.SetICETimeouts(5*time.Second, 25*time.Second, time.Second)
 	if network.primary != "" {
-		s.SetICEMaxBindingRequests(18)
+		s.SetICEMaxBindingRequests(20)
 	} else {
 		s.SetICEMaxBindingRequests(12)
 	}
 	s.SetSrflxAcceptanceMinWait(100 * time.Millisecond)
 	s.SetPrflxAcceptanceMinWait(150 * time.Millisecond)
-	// Full discovery allows a fifth first-party request at 1.65 s.
+	// Full discovery allows a fifth first-party request at 1.50 s.
 	// Third-party endpoints keep the standard RTO and three sends.
 	gather := 1200 * time.Millisecond
 	if thorough {
 		gather = 2100 * time.Millisecond
 	}
 	s.SetSTUNGatherTimeout(gather)
-	// Trickle-capable answering desktops race the existing alternate STUN
-	// endpoint immediately. Don't wait for a full viewer retry to advertise it.
-	cfg := w.Configuration{ICEServers: discoveryServers(stun, thorough || mayMap)}
+	// Mobile NAT may block one STUN destination. Race the existing alternate
+	// on the first scoped cellular offer without starting relay or opening TCP.
+	cfg := w.Configuration{ICEServers: discoveryServers(stun, thorough || mayMap || network.cellular && preference != "tailscale")}
 	// An idle desktop may not advance the NACK history for seconds.
 	// Never repeat a request for an obsolete frame indefinitely.
 	media := new(w.MediaEngine)
@@ -335,7 +336,7 @@ func (p *Link) beginLocal(d w.SessionDescription) (*localGather, error) {
 	// a public mapping is already available. Keep gathering for slower NICs.
 	mapped := make(chan time.Time, 1)
 	p.pc.OnICECandidate(func(c *w.ICECandidate) {
-		if !p.thorough && usableMapping(c) {
+		if (!p.thorough || p.network.cellular) && usableMapping(c) {
 			select {
 			case mapped <- time.Now():
 			default:
@@ -356,8 +357,17 @@ func (p *Link) finishLocal(g *localGather) (string, error) {
 	grace, limit := 250*time.Millisecond, 2500*time.Millisecond
 	if p.updates.requested {
 		grace, limit = 0, 42*time.Millisecond
+		// Give a cold mobile offer a chance to carry its public mapping.
+		// Warm preparation time is already deducted below. Never hold answers.
+		if g.kind == w.SDPTypeOffer && p.network.cellular && p.network.preference != "tailscale" {
+			limit = 140 * time.Millisecond
+		}
 	}
-	if !awaitCandidates(g.ready, g.mapped, p.done, grace, limit-time.Since(g.started)) {
+	mapped := g.mapped
+	if p.thorough && !p.updates.requested {
+		mapped = nil
+	}
+	if !awaitCandidates(g.ready, mapped, p.done, grace, limit-time.Since(g.started)) {
 		return "", errors.New("closed")
 	}
 	select {
@@ -481,6 +491,7 @@ func (p *Link) Accept(answer string) error {
 	if err := p.pc.SetRemoteDescription(w.SessionDescription{Type: w.SDPTypeAnswer, SDP: answer}); err != nil {
 		return err
 	}
+	p.addTailnetCandidates(snapshotLines(answer, nil, true))
 	if p.updates.requested && !strings.Contains(answer, "\r\n"+trickleAttribute) {
 		p.updates.Lock()
 		p.updates.enabled = false

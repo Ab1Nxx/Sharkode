@@ -212,6 +212,7 @@ func (p *Link) ApplyBatch(raw string) error {
 		s.applied++
 		s.lastRemote = time.Now()
 	}
+	p.addTailnetCandidates(pending)
 	s.remoteDone = u.Complete
 	return nil
 }

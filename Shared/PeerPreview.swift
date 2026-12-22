@@ -9,10 +9,10 @@ private func background<T>(_ op: @escaping () throws -> T) async throws -> T {
 }
 
 extension Request {
-    var isDirectRead:Bool { if case .windows=self {return true}; return false }
+    var isDirectRead:Bool { if case .windows=self {return true}; if case .chat(let call)=self {return [.list,.read,.receipt].contains(call.op)}; return false }
     var directAllowed:Bool {
         switch self {
-        case .windows: return true
+        case .windows,.chat: return true
         case .attachment(let file): return file.operation=="write"
         case .control(let action): if case .type=action.gesture {return true};return false
         default:return false
@@ -54,7 +54,7 @@ private struct DirectRequest:Codable {
     }
 }
 
-private struct MediaStart:Codable,Equatable {let mediaWindow:String;var selection:UUID?=nil;var compactVideo:Bool?=nil;var paceVideo:Bool?=nil;var quality:String?=nil;var prioritizeFrames:Bool?=nil;var holdSeconds:Int?=nil}
+private struct MediaStart:Codable,Equatable {let mediaWindow:String;var selection:UUID?=nil;var compactVideo:Bool?=nil;var paceVideo:Bool?=nil;var quality:String?=nil;var prioritizeFrames:Bool?=nil;var holdSeconds:Int?=nil;var localPointer:Bool?=nil}
 private struct DeltaRequest:Codable {let req:Request;let after:UUID?;var pointer:DesktopAction?=nil}
 
 private struct InputAck:Codable {let id:UUID; var reason:String?}
@@ -313,7 +313,9 @@ private struct OpeningPicture {
                                                         (PeerCapture.quality == .smooth || (PeerCapture.quality == .auto && PeerCapture.compactVideo))
                                                     return await PeerCapture.$prioritizeFrames.withValue(fast) {
                                                         await PeerCapture.$weakDirect.withValue(weak) {
-                                                            await PeerCapture.$mediaTrack.withValue(true) { await handle(.videoWindow(active.mediaWindow,last)) }
+                                                            await PeerCapture.$localPointer.withValue(active.localPointer == true) {
+                                                                await PeerCapture.$mediaTrack.withValue(true) { await handle(.videoWindow(active.mediaWindow,last)) }
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -452,11 +454,17 @@ private struct OpeningPicture {
         let stun="stun:"+server+":443"
         var scope=interface
         #if os(iOS)
-        if scope.isEmpty && !thorough && preference != .tailscale {
+        let hint = TailnetSession.shared.hint(device)
+        if hint != nil || !TailnetSession.shared.addresses.isEmpty {
+            scope = ""
+        } else if scope.isEmpty && !thorough && preference != .tailscale {
             scope=DirectProbe.initialInterface(path:path)
         }
         #endif
         guard let link=PeerNewViewerLink(stun,scope,preference.rawValue,thorough,nil) else {throw LinkError("ICE unavailable")}
+        #if os(iOS)
+        if let hint { try? link.setTailnetTarget(hint.address, port:hint.port) }
+        #endif
         self.device=device
         self.server=server
         peer=link
@@ -631,7 +639,7 @@ private struct OpeningPicture {
         if !route.paused {route.idle?.cancel()}
         route.subscriber?.finish(throwing:CancellationError())
         let selection=UUID()
-        route.request=MediaStart(mediaWindow:target,selection:selection,compactVideo:RemoteQuality.selected.compact(metered:RoutedPreview.metered),quality:RemoteQuality.selected.wire)
+        route.request=MediaStart(mediaWindow:target,selection:selection,compactVideo:RemoteQuality.selected.compact(metered:RoutedPreview.metered),quality:RemoteQuality.selected.wire,localPointer:true)
         route.selectedAt = .now
         let (stream,sink)=AsyncThrowingStream<Snapshot,Error>.makeStream(bufferingPolicy:.bufferingNewest(1))
         route.subscriber=sink
@@ -666,6 +674,11 @@ private struct OpeningPicture {
         route.migration=nil
     }
     static func recoverOnPathChange()->Bool {
+        // A transient path notification during suspension used to discard
+        // the parked socket before its one-use resume ticket could be tried.
+        if let route=current, let hold=route.hold, ContinuousClock.now < hold.until, route.peer != nil {
+            return true
+        }
         guard let route=current, !route.paused, route.peer != nil, route.subscriber != nil,
               route.backup?.trickle==true else{return false}
         if route.migration != nil {return true}
@@ -865,14 +878,14 @@ struct DirectVideoReader {
     static func consumePush(_ p:PeerLink,target:String,route:WindowVideoRoute?,leaseFailure:()->Error?,
                             onFirstFrame:()->Void,yield:@MainActor (Snapshot) async ->Void) async throws {
         var reported=false
-        var selected=route?.request ?? MediaStart(mediaWindow:target,compactVideo:RemoteQuality.selected.compact(metered:RoutedPreview.metered),quality:RemoteQuality.selected.wire)
+        var selected=route?.request ?? MediaStart(mediaWindow:target,compactVideo:RemoteQuality.selected.compact(metered:RoutedPreview.metered),quality:RemoteQuality.selected.wire,localPointer:true)
         try p.send(JSONEncoder().encode(selected))
         route?.peer=p
         if let route {route.selectedAt = .now;route.armDeadline(.seconds(5))}
         let began=Date()
         var ready=false
         var lastValidFrame = ContinuousClock.now
-        var repairSent=false
+        var repairs=0
         // Keep RTP draining while UIKit handles gestures or lays out a window.
         // Each published frame carries its decode prefix, so replacing an
         // unread snapshot never strands the decoder on a delta frame.
@@ -904,9 +917,9 @@ struct DirectVideoReader {
                 let silence=lastValidFrame.duration(to:.now)
                 if silence >= .seconds(4) {throw URLError(.timedOut)}
                 // Static hosts can go two seconds between refreshes. Request
-                // one clean frame before giving up on an established stream.
-                if !repairSent && silence >= .milliseconds(2300) {
-                    repairSent=p.requestRefresh()
+                // up to two clean frames if the first feedback or keyframe was lost.
+                if repairs < 2 && silence >= .milliseconds(repairs == 0 ? 2300 : 3150) && p.requestRefresh() {
+                    repairs += 1
                 }
             }
             if !ready && received == nil && p.firstPacketAge()>=400 { _=p.requestRefresh() }
@@ -920,7 +933,7 @@ struct DirectVideoReader {
             }
             guard !Task.isCancelled else{return}
             lastValidFrame = .now
-            repairSent=false
+            repairs=0
             await yield(snap)
             if !ready {ready=true}
             if !reported {reported=true; onFirstFrame()}
@@ -1319,7 +1332,7 @@ enum RoutedPreview {
                 defer { viewer.close() }
                 let opened: Snapshot
                 do {
-                    opened = try await CloudTransport.exchange(.openPreview(window ?? "$main-display",session,quality:RemoteQuality.selected.wire),pairing:p,using:account,timeout:4)
+                    opened = try await CloudTransport.exchange(.openPreview(window ?? "$main-display",session,quality:RemoteQuality.selected.wire,localPointer:true),pairing:p,using:account,timeout:4)
                 } catch let restriction as RelayRestriction {
                     #if os(iOS)
                     panel?.server(session,phase:5)
@@ -1441,7 +1454,7 @@ enum RoutedPreview {
                 } catch {
                     guard !Task.isCancelled else {return}
                     // A slow or unavailable backup cannot preempt a live ICE attempt.
-                    if backup.probing || (error is RelayRestriction && backup.finalProbeAvailable) {
+                    if backup.probing || (backup.finalProbeAvailable && (error is RelayRestriction || isTemporaryDisconnect(error))) {
                         backup.failure=error
                     }
                     else {output.finish(throwing:error)}
@@ -1520,11 +1533,11 @@ enum RoutedPreview {
                 try await Task.sleep(for:.milliseconds(180))
                 continue
             }
-            // Keep the denied backup task as a sentinel. Only its first
+            // Keep the failed backup task as a sentinel. Only its first
             // interval may lead to an extra direct-only attempt.
             backup.finalProbeAvailable = failures == 1
             startBackup()
-            let delay=Duration.seconds([1,4,9,20][min(3,failures-1)])
+            let delay=Duration.seconds([1,2,4,8,15][min(4,failures-1)])
             #if os(iOS)
             if let device=p.device {try await SkyRoute.pause(device,for:delay)}
             else {try await Task.sleep(for:delay)}

@@ -24,8 +24,8 @@ import AppKit
       tool("find", "观察窗口。精确查找标签，留空列出可操作控件。", ["target": "可见文字"], []),
       tool(
         "act",
-        "单步操作当前窗口。click 传标签，point 传 x,y 范围 1 至 999，左上为原点。type 只输入用户要求的单行文字。scroll 用 up 或 down，也可用 down,x,y,百分比 或 up,x,y,百分比 在选定区域滚动窗口高度的 1 到 100%，key 用 tab、escape、方向键、pageup、pagedown、return、space，layout 用千分比 x,y,w,h。",
-        ["action": "click, point, type, scroll, key, layout", "value": "对应动作的参数"],
+        "单步操作当前窗口。click 传标签，point 传 x,y 范围 1 至 999，左上为原点。drag 传当前窗口内起终点千分比 x1,y1,x2,y2，仅在有图时可用。type 只输入用户要求的单行文字。scroll 用 up 或 down，也可用 down,x,y,百分比 或 up,x,y,百分比 在选定区域滚动窗口高度的 1 到 100%，key 用 tab、escape、方向键、pageup、pagedown、return、space，layout 用千分比 x,y,w,h。",
+        ["action": "click, point, drag, type, scroll, key, layout", "value": "对应动作的参数"],
         ["action", "value"]),
       tool("check", "核实指定的原文是否出现在当前窗口。", ["text": "要核对的可见原文"], ["text"]),
       tool("say", "在 Pilot 显示简短字幕。", ["text": "给用户的话"], ["text"]),
@@ -35,14 +35,23 @@ import AppKit
   var surface: DesktopSurface?
   var open: ((String) async throws -> DesktopSurface)?
   var display: (String) -> Void = { _ in }
-  var lastFrame: Data?
-  private var capturedWindow: WindowRef?
+  private(set) var lastFrame: Data?
+  private typealias VideoSource = (window: WindowRef, stamp: PilotSnapshot.Stamp, png: Data?)
+  private var pending: VideoSource?
+  private var uploaded: VideoSource?
+  func didSend(_ jpeg: Data) {
+    lastFrame = jpeg
+    uploaded = pending
+    pending = nil
+  }
   private(set) var generation = 0
   private var lastStep: (DesktopStep, PilotFrame)?
   func reset() {
     generation += 1
     lastStep = nil
     lastFrame = nil
+    uploaded = nil
+    pending = nil
   }
   static func jpeg(_ png: Data) throws -> Data {
     guard let image = NSBitmapImageRep(data: png),
@@ -56,8 +65,8 @@ import AppKit
       return nil
     }
     let driver = mac.driver
-    let image: Data
-    do { image = try await driver.capture() } catch {
+    let snapshot: PilotSnapshot
+    do { snapshot = try await driver.snapshot() } catch {
       try Task.checkCancellation()
       // Window changes during a tool call must not terminate the audio session.
       if surface !== mac || driver !== mac.driver || !driver.valid() { return nil }
@@ -65,8 +74,12 @@ import AppKit
     }
     try Task.checkCancellation()
     guard surface === mac, driver === mac.driver, driver.valid() else { return nil }
-    capturedWindow = driver.ref
-    return try Self.jpeg(image)
+    let jpeg = try Self.jpeg(snapshot.png)
+    if uploaded?.window != driver.ref { lastFrame = nil }
+    if jpeg != lastFrame {
+      pending = (driver.ref, snapshot.stamp, PilotClickProbe.shared.enabled ? snapshot.png : nil)
+    }
+    return jpeg
   }
   private func locate(_ title: String, _ frame: PilotFrame) async throws -> DesktopStep? {
     let matches = frame.items.filter {
@@ -111,9 +124,14 @@ import AppKit
     guard ["act", "find", "check"].contains(name) else { throw invalid }
     guard let surface else { throw LabError("暂无可用窗口，请按用户要求打开应用。") }
     let frame: PilotFrame
-    if name == "act", args["action"] as? String == "point", let mac = surface as? MacSurface {
-      guard let lastFrame, capturedWindow == mac.driver.ref else { throw LabError("请先等待目标窗口的画面。") }
-      frame = PilotFrame(items: [], image: lastFrame, window: capturedWindow)
+    if name == "act", let action = args["action"] as? String, ["point", "drag"].contains(action),
+      let mac = surface as? MacSurface
+    {
+      guard let lastFrame, let uploaded, uploaded.window == mac.driver.ref else {
+        throw LabError("请先等待目标窗口的画面。")
+      }
+      frame = PilotFrame(items: [], image: uploaded.png ?? lastFrame, window: uploaded.window,
+        stamp: uploaded.stamp, decision: PilotDecision(input: lastFrame, live: true))
     } else {
       frame = try await surface.read()
     }
@@ -133,12 +151,20 @@ import AppKit
     let step: DesktopStep
     if verb == "click" {
       guard let match = try await locate(value, frame) else { throw LabError("未找到唯一目标，请观察新画面。") }
+      if PilotClickProbe.shared.enabled, case .point(let x, let y) = match,
+        let mac = surface as? MacSurface {
+        let p = try WindowRef.point(x, y, in: mac.driver.ref.box)
+        try await mac.previewClick(PilotClickPlan(source: "Live 文字识别", expected: value,
+          desktop: p, window: frame.window, original: frame.image, stamp: frame.stamp))
+      }
       step = match
     } else {
-      guard ["point", "type", "scroll", "key", "layout"].contains(verb) else { throw invalid }
+      guard ["point", "drag", "type", "scroll", "key", "layout"].contains(verb) else {
+        throw invalid
+      }
       let data = try JSONEncoder().encode(["action": verb, "value": value])
       step = try DesktopStep.decode(String(decoding: data, as: UTF8.self))
-      if case .point = step, frame.image == nil { throw LabError("没有图像。") }
+      if ["point", "drag"].contains(verb), frame.image == nil { throw LabError("没有图像。") }
     }
     if let (previous, old) = lastStep,
       try step.isReplay(of: previous, in: frame, after: old)

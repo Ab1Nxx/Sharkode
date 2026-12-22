@@ -73,7 +73,7 @@ type accountView struct {
 }
 type business struct{ db *bolt.DB }
 
-var tables = []string{audienceTable, "sponsors", "sponsor-images", "sponsor-pages", payTable, friends, "lifetime-orders", "accounts", "settings", "apple-refresh", "apple-revoke", "devices", "meters", "counts", "transactions", "tokens", "audit", "email-proofs", "subscribers", "mail-outbox", "mail-campaigns", "staff", "editorial", "support", "feedback-images", "task-watch", androidWatches, "notice-subs", "notice-queue", "notice-jobs"}
+var tables = []string{voiceTable, audienceTable, "sponsors", "sponsor-images", "sponsor-pages", payTable, friends, "lifetime-orders", "accounts", "settings", "apple-refresh", "apple-revoke", "devices", "meters", "counts", "transactions", "tokens", "audit", "email-proofs", "subscribers", "mail-outbox", "mail-campaigns", "staff", "editorial", "support", "feedback-images", "task-watch", androidWatches, "notice-subs", "notice-queue", "notice-jobs"}
 var errLimit = errors.New("当前权益额度已用完")
 var errDenied = errors.New("当前账号或设备已停用")
 

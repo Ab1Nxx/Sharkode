@@ -11,7 +11,7 @@ final class Fullscreen {
     private FrameLayout overlay;
     private InputDeck keys;
     private View keyboardButton;
-    boolean available(){return WindowsPreview.mainDisplay(app.target);}
+    boolean available(){return app.target!=null&&!app.target.isEmpty();}
     private boolean canControl(){return app.inputEnabled&&app.pointerPad&&!app.frame.isEmpty();}
     private LinearLayout buttons,bubble,actions;
     private View microphone;
@@ -30,6 +30,7 @@ final class Fullscreen {
         items.add(0,4,3,app.speaker.enabled()?"关闭电脑声音":"收听电脑声音");
         menu.setOnMenuItemClickListener(item->{
             if(!active())return true;
+            if(item.getItemId()==3||item.getItemId()==4)app.haptic(more,HapticFeedbackConstants.CLOCK_TICK);
             switch(item.getItemId()){
                 case 1:app.files();break;
                 case 2:if(keys!=null)closeKeys();app.stage.editOnPhone();voiceChanged();break;

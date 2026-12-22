@@ -70,20 +70,22 @@ func (m *liveRoutes) observeReply(user, device, route string, n int64, kind stri
 }
 
 type relayRow struct {
+	Week    *relayTotals `json:"week,omitempty"`
 	Today   *relayTotals `json:"today,omitempty"`
 	Encoder string       `json:"encoder,omitempty"`
 	Still   int64        `json:"stillBytes,omitempty"`
 	Pull    int64        `json:"pullBytes,omitempty"`
 
-	user       string
-	Account    string `json:"account,omitempty"`
-	Tier       string `json:"tier,omitempty"`
-	Payment    string `json:"payment,omitempty"`
-	Phone      string `json:"phone,omitempty"`
-	Computer   string `json:"computer,omitempty"`
-	Capability string `json:"capability,omitempty"`
-	LastSeen   int64  `json:"lastSeen,omitempty"`
-	AttemptAt  int64  `json:"attemptAt,omitempty"`
+	user        string
+	Account     string `json:"account,omitempty"`
+	Tier        string `json:"tier,omitempty"`
+	Payment     string `json:"payment,omitempty"`
+	Phone       string `json:"phone,omitempty"`
+	Computer    string `json:"computer,omitempty"`
+	Capability  string `json:"capability,omitempty"`
+	LastSeen    int64  `json:"lastSeen,omitempty"`
+	RecoveredAt int64  `json:"recoveredAt,omitempty"`
+	AttemptAt   int64  `json:"attemptAt,omitempty"`
 
 	Number     int64  `json:"number"`
 	Seconds    int64  `json:"seconds"`

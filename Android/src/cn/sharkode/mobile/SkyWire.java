@@ -75,8 +75,8 @@ final class SkyWire {
             case 26:return "请在 Mac 上保存模型配置。";
             case 27:return "Pilot 正在使用中，或停止快捷键被占用。";
             case 4:return "这台手机尚未获得传音授权。";
-            case 5:return "请检查 Mac 虚拟声卡和扬声器。";
-            case 6:return "请先在 Mac 的 ChatGPT 中启用 Skydive。";
+            case 5:return "请检查 电脑虚拟声卡。";
+            case 6:return "请先在电脑的 ChatGPT 中启用 Skydive。";
             default:return "请检查实时音频组件、48 kHz 格式及扬声器。";
         }
     }
@@ -102,7 +102,7 @@ final class SkyWire {
                 System.arraycopy(mode,0,begin,17,16);
             }
             link.sendMic(begin);
-            listener.status("等待 Mac 确认",false,0);
+            listener.status("等待电脑确认",false,0);
             while(listener.current()){
                 if(!link.micReady())throw new IOException("传音直连已断开");
                 int code=reply(link.readMic(4),id);
@@ -115,7 +115,7 @@ final class SkyWire {
                 }else if(pilot&&(code==LOST||code==ENDED)){
                     throw new IOException(code==LOST?"声音不完整，请重说":"Pilot 已退出");
                 }else if(code>=4&&code<=7){listener.denied(code);return;}
-                if(now>deadline)throw new IOException(heard?"传音中断，Mac 已收到部分语音，请核对结果":granted?"未收到音频回执，请先核对结果":"Mac 未响应传音请求");
+                if(now>deadline)throw new IOException(heard?"传音中断，电脑已收到部分语音，请核对结果":granted?"未收到音频回执，请先核对结果":"电脑未响应传音请求");
                 int n=mic.read(pending,used,640);
                 if(n<0)throw new IOException("读取麦克风失败");
                 used+=n;
