@@ -2,15 +2,17 @@ package peer
 
 import (
 	"encoding/json"
-	w "github.com/pion/webrtc/v4"
 	"math"
 	"net/netip"
+
+	w "github.com/pion/webrtc/v4"
 )
 
-// Expose only the kind of path and measured ICE round trip, never addresses or IDs.
+// Report route status and ICE round trip without exposing addresses or IDs.
 type progressRow struct {
-	Phase int `json:"phase"`
-	MS    int `json:"ms"`
+	Phase  int  `json:"phase"`
+	MS     int  `json:"ms"`
+	Manual bool `json:"manual,omitempty"`
 }
 
 func (r *routeNet) pathKind(a, b w.ICECandidateStats) string {
@@ -59,6 +61,9 @@ func (r *routeNet) connectionRows(report w.StatsReport, chosen string) map[strin
 			row.Phase = 3
 			if p.ID == chosen {
 				row.Phase = 4
+				row.Manual = r != nil && b.Protocol == "udp" &&
+					a.CandidateType != w.ICECandidateTypeRelay && b.CandidateType != w.ICECandidateTypeRelay &&
+					r.directEndpointAllowed(a.IP, b.IP, int(b.Port))
 			}
 			if p.CurrentRoundTripTime > 0 {
 				row.MS = max(1, int(math.Round(1000*p.CurrentRoundTripTime)))

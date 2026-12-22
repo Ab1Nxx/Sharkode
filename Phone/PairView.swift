@@ -343,14 +343,20 @@ struct PhoneSettings: View {
     @AppStorage("voiceLight") private var voiceLight = true
     @AppStorage("screenWaveEnabled") private var screenWaveEnabled = false
 
-    @State private var showingTailnet = false
+    private enum ConnectionDetail { case tailnet, directAddress }
+    @State private var connectionDetail: ConnectionDetail = .tailnet
+    @State private var showingConnectionDetail = false
 
     var body: some View {
         #if canImport(SharkPeer)
-        MembershipPages(showing:$showingTailnet) {
+        let selected = connectionDetail
+        MembershipPages(showing:$showingConnectionDetail) {
             primaryPages
         } detail: {
-            TailnetSettings(model:model)
+            switch selected {
+            case .tailnet: TailnetSettings(model:model)
+            case .directAddress: DirectAddressSettings(model:model)
+            }
         }.tint(.primary)
         #else
         primaryPages
@@ -453,7 +459,10 @@ struct PhoneSettings: View {
                             Label(locale.interfaceText("连接方式"), systemImage: "network")
                         }.pickerStyle(.menu).accessibilityIdentifier("connection-preference")
                         #if canImport(SharkPeer)
-                        Button { showingTailnet = true } label: {
+                        Button {
+                            connectionDetail = .tailnet
+                            showingConnectionDetail = true
+                        } label: {
                             HStack {
                                 Label("Tailscale 高级设置",systemImage:"slider.horizontal.3")
                                 Spacer()
@@ -462,6 +471,18 @@ struct PhoneSettings: View {
                         }
                         .buttonStyle(SettingsPress()).listRowInsets(EdgeInsets())
                         .accessibilityIdentifier("tailnet-settings")
+                        Button {
+                            connectionDetail = .directAddress
+                            showingConnectionDetail = true
+                        } label: {
+                            HStack {
+                                Label("直连设置",systemImage:"link")
+                                Spacer()
+                                Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            }.settingsRow()
+                        }
+                        .buttonStyle(SettingsPress()).listRowInsets(EdgeInsets())
+                        .accessibilityIdentifier("direct-address-settings")
                         #endif
                     }
                 }

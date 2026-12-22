@@ -471,6 +471,17 @@ func (a *Agent) gatherCandidatesLocal(
 					// Is there a way to verify that the listen address is even
 					// accessible from the current interface.
 				case udp:
+					if policy, ok := a.net.(interface {
+						AdditionalHostUDP(string, netip.Addr) net.PacketConn
+					}); ok && !a.shouldRewriteHostCandidates() {
+						if extra := policy.AdditionalHostUDP(localUfrag, addr); extra != nil {
+							if local, ok := extra.LocalAddr().(*net.UDPAddr); ok {
+								conns = append(conns, connAndPort{extra, local.Port})
+							} else {
+								_ = extra.Close()
+							}
+						}
+					}
 					conn, err := listenUDPInPortRange(a.net, a.log, int(a.portMax), int(a.portMin), network, &net.UDPAddr{
 						IP:   addr.AsSlice(),
 						Port: 0,
@@ -478,16 +489,11 @@ func (a *Agent) gatherCandidatesLocal(
 					})
 					if err != nil {
 						a.log.Warnf("Failed to listen %s %s", network, addr)
-
-						continue
-					}
-
-					if udpConn, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+					} else if udpConn, ok := conn.LocalAddr().(*net.UDPAddr); ok {
 						conns = append(conns, connAndPort{conn, udpConn.Port})
 					} else {
 						a.log.Warnf("Failed to get port of UDPAddr from ListenUDPInPortRange: %s %s %s", network, addr, localUfrag)
-
-						continue
+						_ = conn.Close()
 					}
 				}
 

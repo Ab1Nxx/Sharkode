@@ -27,6 +27,7 @@ type Link struct {
 	speaker      speakerLane
 	network      *routeNet
 	manual       tailnetTarget
+	direct       directTarget
 	wire         wireStats
 	updates      exchangeState
 	gatherOnce   sync.Once
@@ -66,8 +67,17 @@ func NewAnswerLink(stun, offer string) (*Link, error) {
 	if err != nil {
 		return nil, err
 	}
-	full := len(offer) <= 48000 && strings.Contains(offer, "\r\n"+retryAttribute)
-	return configuredLink(stun, "", "auto", full, screenNetwork(base), answerTCP(offer, full && builtInPrimary(stun)), len(offer) <= 48000 && (full || builtInPrimary(stun)) && strings.Contains(offer, "\r\n"+trickleAttribute))
+	return answerLinkOnNetwork(stun, offer, screenNetwork(base))
+}
+
+func answerLinkOnNetwork(stun, offer string, base transport.Net) (*Link, error) {
+	bounded := len(offer) <= 48000
+	full := bounded && strings.Contains(offer, "\r\n"+retryAttribute)
+	p, err := configuredLink(stun, "", "auto", full, base, answerTCP(offer, full && builtInPrimary(stun)), bounded && (full || builtInPrimary(stun)) && strings.Contains(offer, "\r\n"+trickleAttribute))
+	if err == nil && bounded && strings.Contains(offer, "\r\n"+directPortAttribute) {
+		p.network.directHost = &directHostLease{sockets: make(map[netip.Addr]*directHostSocket)}
+	}
+	return p, err
 }
 
 const primaryDNS = "gateway.example.invalid:443"
@@ -393,6 +403,9 @@ func (p *Link) finishLocal(g *localGather) (string, error) {
 	if g.kind == w.SDPTypeOffer || p.planner.enabled.Load() {
 		hints += routingAttribute
 	}
+	if g.kind == w.SDPTypeOffer && p.direct.usesManualPort() {
+		hints += directPortAttribute
+	}
 	if len(l.SDP)+len(hints) <= 48000 {
 		return strings.Replace(l.SDP, "\r\nm=", "\r\n"+hints+"m=", 1), nil
 	}
@@ -454,6 +467,7 @@ func (p *Link) Offer() (string, error) {
 	if !p.offered.CompareAndSwap(false, true) {
 		return "", errors.New("offer already consumed")
 	}
+	p.startDirectLookup()
 	if e := p.PrepareOffer(); e != nil {
 		return "", e
 	}
@@ -487,12 +501,28 @@ func (p *Link) Accept(answer string) error {
 	if len(answer) > 48000 {
 		return errors.New("invalid answer")
 	}
+	lines := snapshotLines(answer, nil, true)
+	p.finishDirectLookup()
+	resolved := p.direct.hasResolvedAddress()
+	trickle := p.updates.requested && strings.Contains(answer, "\r\n"+trickleAttribute)
+	// ICE can start as soon as the answer is set. Give accepted direct
+	// candidates time to enter the checklist without recording rejected ones.
+	if resolved {
+		p.network.setDirectPending(true)
+	}
 	// Commit negotiated capabilities only after Pion accepts this answer.
 	if err := p.pc.SetRemoteDescription(w.SessionDescription{Type: w.SDPTypeAnswer, SDP: answer}); err != nil {
+		if resolved {
+			p.network.setDirectPending(false)
+		}
 		return err
 	}
-	p.addTailnetCandidates(snapshotLines(answer, nil, true))
-	if p.updates.requested && !strings.Contains(answer, "\r\n"+trickleAttribute) {
+	p.addTailnetCandidates(lines)
+	p.addDirectCandidates(p.direct.candidates(p.network, lines))
+	if resolved && (!trickle || p.direct.usesManualPort()) {
+		p.network.setDirectPending(false)
+	}
+	if p.updates.requested && !trickle {
 		p.updates.Lock()
 		p.updates.enabled = false
 		p.updates.Unlock()
@@ -500,7 +530,7 @@ func (p *Link) Accept(answer string) error {
 	if p.network != nil && p.network.tcp != nil {
 		s := p.network.tcp
 		s.mu.Lock()
-		s.confirmed = p.updates.requested && strings.Contains(answer, "\r\n"+tcpAttribute) && strings.Contains(answer, "\r\n"+trickleAttribute)
+		s.confirmed = trickle && strings.Contains(answer, "\r\n"+tcpAttribute)
 		s.mu.Unlock()
 	}
 	p.planner.enabled.Store(strings.Contains(answer, "\r\n"+routingAttribute))
@@ -615,6 +645,9 @@ func (p *Link) Close() {
 			p.network.lease.cancel()
 		}
 		_ = p.pc.Close()
+		if p.network != nil {
+			p.network.releaseDirectHost()
+		}
 		if p.passive != nil {
 			_ = p.passive.Close()
 		}
