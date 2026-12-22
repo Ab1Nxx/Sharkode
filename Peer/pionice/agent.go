@@ -1326,6 +1326,11 @@ func (a *Agent) replaceRedundantPeerReflexiveCandidates(set []Candidate, cand Ca
 // addRemoteCandidate assumes you are holding the lock (must be execute using a.run).
 // Returns true when the candidate is accepted (including duplicates).
 func (a *Agent) allowProbe(local, remote Candidate) bool {
+	if policy, ok := a.net.(interface {
+		AllowICEEndpoint(string, string, int, string) bool
+	}); ok {
+		return policy.AllowICEEndpoint(local.Address(), remote.Address(), remote.Port(), remote.Foundation())
+	}
 	policy, ok := a.net.(interface{ AllowICEPair(string, string) bool })
 	return !ok || policy.AllowICEPair(local.Address(), remote.Foundation())
 }

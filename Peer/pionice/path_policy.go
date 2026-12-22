@@ -25,6 +25,15 @@ type PathPolicy interface {
 	PlanICE(current uint64, paths []CandidatePath) (nominate uint64, probes []uint64)
 }
 
+func preferredICEPair(policy PathPolicy, pair *CandidatePair) bool {
+	if endpoint, ok := policy.(interface {
+		PreferredICEEndpoint(string, string, int) bool
+	}); ok && pair.Remote.NetworkType().IsUDP() {
+		return endpoint.PreferredICEEndpoint(pair.Local.Address(), pair.Remote.Address(), pair.Remote.Port())
+	}
+	return policy.PreferredICE(pair.Local.Address(), pair.Remote.Address())
+}
+
 func (s *controllingSelector) applyPolicy(policy PathPolicy) {
 	a := s.agent
 	current := a.getSelectedPair()
@@ -36,7 +45,7 @@ func (s *controllingSelector) applyPolicy(policy PathPolicy) {
 		if p.state == CandidatePairStateFailed {
 			continue
 		}
-		paths = append(paths, CandidatePath{ID: p.ID(), Preferred: policy.PreferredICE(p.Local.Address(), p.Remote.Address()), Valid: p.state == CandidatePairStateSucceeded,
+		paths = append(paths, CandidatePath{ID: p.ID(), Preferred: preferredICEPair(policy, p), Valid: p.state == CandidatePairStateSucceeded,
 			RTT: time.Duration(p.CurrentRoundTripTime() * float64(time.Second)), Age: time.Since(p.LastResponseReceivedAt()), Responses: p.ResponsesReceived()})
 	}
 	next, probes := policy.PlanICE(current.ID(), paths)
@@ -73,13 +82,13 @@ func (s *controllingSelector) applyPolicy(policy PathPolicy) {
 // a configured but unreachable network. Normal ICE never pays this delay.
 func (s *controllingSelector) initialChoice(fallback *CandidatePair) *CandidatePair {
 	policy, ok := s.agent.net.(PathPolicy)
-	if !ok || fallback == nil || policy.PreferredICE(fallback.Local.Address(), fallback.Remote.Address()) {
+	if !ok || fallback == nil || preferredICEPair(policy, fallback) {
 		return fallback
 	}
 	var best *CandidatePair
 	pending := false
 	for _, pair := range s.agent.checklist {
-		if pair.state == CandidatePairStateFailed || !policy.PreferredICE(pair.Local.Address(), pair.Remote.Address()) {
+		if pair.state == CandidatePairStateFailed || !preferredICEPair(policy, pair) {
 			continue
 		}
 		if pair.state != CandidatePairStateSucceeded || !s.isNominatable(pair.Local) || !s.isNominatable(pair.Remote) {
@@ -92,6 +101,16 @@ func (s *controllingSelector) initialChoice(fallback *CandidatePair) *CandidateP
 	}
 	if best != nil {
 		return best
+	}
+	// A manual endpoint can arrive in a later trickle batch and needs a
+	// round trip before it can be nominated. Keep a fixed deadline from
+	// ICE startup so an unreachable endpoint cannot keep extending it.
+	if direct, ok := policy.(interface{ HasPreferredICEEndpoint() bool }); ok && direct.HasPreferredICEEndpoint() {
+		due := s.startTime.Add(700 * time.Millisecond)
+		if time.Now().Before(due) {
+			s.scheduleChoice(due)
+			return nil
+		}
 	}
 	if pending && time.Since(s.startTime) < 200*time.Millisecond {
 		return nil
@@ -117,6 +136,9 @@ func (s *controllingSelector) tryNomination(schedule bool) bool {
 				if other.state != CandidatePairStateSucceeded || other.CurrentRoundTripTime() <= 0 || other.CurrentRoundTripTime() > p.CurrentRoundTripTime() {
 					continue
 				}
+				if policy, ok := a.net.(PathPolicy); ok && preferredICEPair(policy, p) && !preferredICEPair(policy, other) {
+					continue
+				}
 				score := ranker.InitialRank(other.Local.Address(), other.Remote.Address())
 				better := score > rank
 				if policy, ok := a.net.(interface {
@@ -136,18 +158,8 @@ func (s *controllingSelector) tryNomination(schedule bool) bool {
 	}
 	due := s.startTime.Add(wait)
 	if time.Now().Before(due) {
-		if schedule && (s.nextChoice == nil || due.Before(s.choiceDue)) {
-			s.clearChoice()
-			s.choiceDue = due
-			s.nextChoice = time.AfterFunc(time.Until(due), func() {
-				_ = a.loop.Run(a.loop, func(context.Context) {
-					if a.getSelector() != s || s.choiceDue != due || s.nominatedPair != nil || a.getSelectedPair() != nil {
-						return
-					}
-					s.clearChoice()
-					s.tryNomination(true)
-				})
-			})
+		if schedule {
+			s.scheduleChoice(due)
 		}
 		return false
 	}
@@ -156,6 +168,24 @@ func (s *controllingSelector) tryNomination(schedule bool) bool {
 	s.nominatedPair = p
 	s.nominatePair(p)
 	return true
+}
+
+func (s *controllingSelector) scheduleChoice(due time.Time) {
+	if s.nextChoice != nil && !due.Before(s.choiceDue) {
+		return
+	}
+	s.clearChoice()
+	s.choiceDue = due
+	a := s.agent
+	s.nextChoice = time.AfterFunc(time.Until(due), func() {
+		_ = a.loop.Run(a.loop, func(context.Context) {
+			if a.getSelector() != s || s.choiceDue != due || s.nominatedPair != nil || a.getSelectedPair() != nil {
+				return
+			}
+			s.clearChoice()
+			s.tryNomination(true)
+		})
+	})
 }
 
 func (s *controllingSelector) clearChoice() {

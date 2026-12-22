@@ -2303,6 +2303,29 @@ private struct ConnectionProgressCard: View {
         }
     }
 
+    @ViewBuilder private func lineTitle(_ path: ConnectionProgress.Path, manual: Bool) -> some View {
+        let title = Text(locale.interfaceText(path.title)).minimumScaleFactor(0.8)
+        if manual {
+            let badge = Text(locale.interfaceText("手动地址"))
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.mint)
+                .padding(.horizontal,6).padding(.vertical,2)
+                .background(.mint.opacity(0.15),in:Capsule())
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:6) {
+                    title
+                    badge
+                }.fixedSize(horizontal:true,vertical:false)
+                VStack(alignment:.leading,spacing:3) {
+                    title
+                    badge
+                }
+            }
+        } else {
+            title
+        }
+    }
+
     private func line(_ path: ConnectionProgress.Path, _ item: ConnectionProgress.Sample) -> some View {
         let idle = item.phase == 0
         let failed = item.phase == 1, checking = item.phase == 2
@@ -2312,7 +2335,7 @@ private struct ConnectionProgressCard: View {
         return HStack(spacing:7) {
             Image(systemName:path == .relay ? "server.rack" : path == .lan ? "network" : "point.3.connected.trianglepath.dotted")
                 .frame(width:20).foregroundStyle(.secondary)
-            Text(locale.interfaceText(path.title)).minimumScaleFactor(0.8)
+            lineTitle(path,manual:item.phase == 4 && item.manual == true)
             Spacer(minLength:2)
             if item.ms > 0 { Text("\(item.ms) ms").monospacedDigit().font(.caption) }
             if idle || item.phase == 5 {Image(systemName:item.phase == 5 ? "lock" : "minus").font(.caption).foregroundStyle(color)}

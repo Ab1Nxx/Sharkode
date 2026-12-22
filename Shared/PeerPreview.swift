@@ -455,15 +455,17 @@ private struct OpeningPicture {
         var scope=interface
         #if os(iOS)
         let hint = TailnetSession.shared.hint(device)
+        let directAddress = DirectAddressHint.read(device:device)
         if hint != nil || !TailnetSession.shared.addresses.isEmpty {
             scope = ""
-        } else if scope.isEmpty && !thorough && preference != .tailscale {
+        } else if scope.isEmpty && !thorough && preference != .tailscale && directAddress == nil {
             scope=DirectProbe.initialInterface(path:path)
         }
         #endif
         guard let link=PeerNewViewerLink(stun,scope,preference.rawValue,thorough,nil) else {throw LinkError("ICE unavailable")}
         #if os(iOS)
         if let hint { try? link.setTailnetTarget(hint.address, port:hint.port) }
+        if let directAddress { try? link.setDirectTarget(directAddress.address, port:directAddress.port) }
         #endif
         self.device=device
         self.server=server

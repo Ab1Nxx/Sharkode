@@ -213,7 +213,11 @@ func (p *Link) ApplyBatch(raw string) error {
 		s.lastRemote = time.Now()
 	}
 	p.addTailnetCandidates(pending)
+	p.addDirectCandidates(p.direct.candidates(p.network, pending))
 	s.remoteDone = u.Complete
+	if u.Complete && p.network != nil {
+		p.network.setDirectPending(false)
+	}
 	return nil
 }
 

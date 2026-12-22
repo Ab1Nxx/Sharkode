@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/transport/v5"
@@ -53,8 +54,12 @@ type routeNet struct {
 	owned      map[netip.Addr]bool
 	preference string
 	primary    string
+	directHost *directHostLease
 
-	lookups sync.Map
+	lookups         sync.Map
+	directEndpoints sync.Map
+	hasDirect       atomic.Bool
+	directPending   atomic.Bool
 }
 
 // Gathering runs once per interface. Share each family lookup within this
@@ -304,4 +309,51 @@ func (r *routeNet) PreferredICE(local, remote string) bool {
 	}
 	dst, err := netip.ParseAddr(remote)
 	return r.preference == "tailscale" && err == nil && overlayAddress(dst)
+}
+
+func (r *routeNet) recordDirectEndpoint(end netip.AddrPort) {
+	r.directEndpoints.Store(end, struct{}{})
+	r.hasDirect.Store(true)
+}
+
+func (r *routeNet) HasPreferredICEEndpoint() bool {
+	return r.preference == "auto" && (r.hasDirect.Load() || r.directPending.Load())
+}
+
+func (r *routeNet) setDirectPending(pending bool) {
+	if r.directPending.Swap(pending) && !pending && r.pathPlanner != nil {
+		if wake := r.wake.Load(); wake != nil {
+			(*wake)()
+		}
+	}
+}
+
+func (r *routeNet) PreferredICEEndpoint(local, remote string, port int) bool {
+	if r.preference != "auto" {
+		return r.PreferredICE(local, remote)
+	}
+	return r.directEndpointAllowed(local, remote, port)
+}
+
+func (r *routeNet) AllowICEEndpoint(local, remote string, port int, foundation string) bool {
+	if foundation == directFoundation {
+		return r.directEndpointAllowed(local, remote, port)
+	}
+	return r.AllowICEPair(local, foundation)
+}
+
+func (r *routeNet) directEndpointAllowed(local, remote string, port int) bool {
+	if !r.hasDirect.Load() || port < 1 || port > 65535 {
+		return false
+	}
+	src, err := netip.ParseAddr(local)
+	if err != nil || r.overlay[src.Unmap()] {
+		return false
+	}
+	dst, err := netip.ParseAddr(remote)
+	if err != nil || src.Unmap().Is4() != dst.Unmap().Is4() {
+		return false
+	}
+	_, ok := r.directEndpoints.Load(netip.AddrPortFrom(dst.Unmap(), uint16(port)))
+	return ok
 }

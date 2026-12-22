@@ -45,6 +45,13 @@ struct PairedComputer: Codable, Identifiable {
     struct Sample: Decodable, Equatable {
         let phase: Int
         let ms: Int
+        let manual: Bool?
+
+        init(phase:Int, ms:Int, manual:Bool? = nil) {
+            self.phase = phase
+            self.ms = ms
+            self.manual = manual
+        }
     }
     enum Path: String {
         case lan, v6, v4, mesh, relay, peer
@@ -139,7 +146,7 @@ final class PhoneModel: ObservableObject {
     }
     var pairing: Pairing? { computers.first?.pair }
     var currentName: String { computers.first?.displayName ?? "绑定电脑" }
-    private static func library(_ user: CloudAccount) -> String {
+    static func library(_ user: CloudAccount) -> String {
         let namespace = user.serviceHost == SharkodeService.activeHost && user.port == 443 ? SharkodeService.originalHost : user.host.lowercased()
         return "devices/\(namespace)/\(user.port)/\(user.username)"
     }
@@ -573,7 +580,10 @@ final class PhoneModel: ObservableObject {
         try store(computers.filter { !ids.contains($0.id) })
         #if canImport(SharkPeer)
         if let account = historyAccount {
-            for id in ids { try? SecureStore.remove(TailnetHint.key(account,id)) }
+            for id in ids {
+                try? SecureStore.remove(TailnetHint.key(account,id))
+                try? SecureStore.remove(DirectAddressHint.key(account,id))
+            }
         }
         #endif
         if current { resetDevice() }
