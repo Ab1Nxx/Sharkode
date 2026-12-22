@@ -42,6 +42,7 @@ final class RemoteViewport extends FrameLayout {
         light.setShader(null);requestLayout();invalidate();
     }
     void resizing(boolean enabled){manual=enabled;}
+    boolean zoomed(){return zoom>1.015f;}
     void panZoom(float fromX,float fromY,float x,float y,float ratio){
         if(image.isEmpty())return;
         float current=zoom;
@@ -74,6 +75,7 @@ final class RemoteViewport extends FrameLayout {
         float x=position(iw,w,cx),y=position(ih,h,cy);
         cx=(w*.5f-x)/iw;cy=(h*.5f-y)/ih;
         image.set(x,y,x+iw,y+ih);
+        if(full)app.fullscreen.fitPointer();
         for(View v:new View[]{video,still}){
             v.setScaleX(iw/v.getWidth());v.setScaleY(ih/v.getHeight());
             v.setTranslationX(x);v.setTranslationY(y);

@@ -1,5 +1,9 @@
 # 修改记录
 
+## 待发布 · Android 横屏鼠标操作
+
+- 全屏横屏时，左右留白足够宽就显示相对触控板和鼠标按键。支持按住拖拽、左键双击和右键，放大画面或切换为只读时收起。
+
 ## 2026-12-22 · 高级直连设置
 
 - 感谢 [Kerwin (@JinHaocong)](https://github.com/JinHaocong) 贡献 [#62](https://github.com/challmy/Sharkode/pull/62)。在 iPhone、iPad、Android 的「设置 → 连接与画质 → 高级直连设置」中，可为已绑定电脑单独设置 IPv4、IPv6 或 DDNS。安卓请先切换至目标电脑。地址随本机绑定保存，支持恢复自动发现。
