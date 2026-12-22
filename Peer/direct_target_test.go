@@ -209,22 +209,24 @@ func TestDirectTargetWithoutTailscale(t *testing.T) {
 	}
 }
 
-func TestDirectTargetAutoPrefersValidatedManualEndpoint(t *testing.T) {
+func TestDirectTargetAutoComparesDirectEndpoints(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
+		fastManual  bool
 		port        int
 		updateDelay time.Duration
 	}{
+		{name: "fast-fixed", port: 52918, fastManual: true},
 		{name: "slow-fixed", port: 52918},
 		{name: "slow-trickle-auto", updateDelay: 260 * time.Millisecond},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testDirectTargetPreferredPath(t, tc.port, tc.updateDelay)
+			testDirectTargetPreferredPath(t, tc.port, tc.updateDelay, tc.fastManual)
 		})
 	}
 }
 
-func testDirectTargetPreferredPath(t *testing.T, port int, updateDelay time.Duration) {
+func testDirectTargetPreferredPath(t *testing.T, port int, updateDelay time.Duration, fastManual bool) {
 	t.Helper()
 	router, err := vnet.NewRouter(&vnet.RouterConfig{CIDR: "203.0.113.0/24", LoggerFactory: logging.NewDefaultLoggerFactory()})
 	if err != nil {
@@ -233,6 +235,12 @@ func testDirectTargetPreferredPath(t *testing.T, port int, updateDelay time.Dura
 	var delays [2]atomic.Int64
 	delays[0].Store(2)
 	delays[1].Store(150)
+	expected := "203.0.113.2"
+	if fastManual {
+		delays[0].Store(150)
+		delays[1].Store(2)
+		expected = "203.0.113.102"
+	}
 	link := func(first, second string, fixed bool) *Link {
 		t.Helper()
 		n, e := vnet.NewNet(&vnet.NetConfig{StaticIPs: []string{first, second}})
@@ -298,7 +306,15 @@ func testDirectTargetPreferredPath(t *testing.T, port int, updateDelay time.Dura
 		t.Fatal("ICE failed", err, viewer.ConnectionProgress())
 	}
 	pair, err := viewer.pc.SCTP().Transport().ICETransport().GetSelectedCandidatePair()
-	if err != nil || pair == nil || pair.Remote.Address != "203.0.113.102" || pair.Remote.Port != 52918 {
-		t.Fatalf("automatic preference ignored reachable manual address: %v (%v)", pair, err)
+	if err != nil || pair == nil || pair.Remote.Address != expected {
+		t.Fatalf("wanted faster route %s, got %v (%v)", expected, pair, err)
+	}
+}
+
+func TestDirectAddressCheck(t *testing.T) {
+	for input, want := range map[string]string{"::1": "invalid", "192.168.1.88": "IPv4", "2001:db8::5": "IPv6", "https://example.org": "invalid"} {
+		if got := CheckDirectTarget(input, 52918); got != want {
+			t.Errorf("%s: %s", input, got)
+		}
 	}
 }

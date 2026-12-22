@@ -44,6 +44,7 @@ final class HostClient {
     }
     static volatile String routeClient="";
     private String token="", device="";
+    volatile DirectAddressSettings.Target directTarget;
     private byte[] secret;
     volatile peer.Link rpcLink;
     static final class RelayDenied extends IOException {
@@ -61,9 +62,10 @@ final class HostClient {
     String deviceId(){return device;}
     String voiceToken(){return token;}
     JSONObject session(String email,String computer,String target)throws Exception {
-        return new JSONObject().put("email",email).put("computer",computer).put("target",target).put("token",token).put("device",device).put("secret",secret==null?"":Base64.encodeToString(secret,2));
+        DirectAddressSettings.Target hint=directTarget;
+        return new JSONObject().put("directAddress",hint==null?"":hint.address).put("directPort",hint==null?0:hint.port).put("email",email).put("computer",computer).put("target",target).put("token",token).put("device",device).put("secret",secret==null?"":Base64.encodeToString(secret,2));
     }
-    void restore(JSONObject state)throws Exception {token=state.getString("token");device=state.optString("device");secret=device.isEmpty()?null:Base64.decode(state.getString("secret"),0);}
+    void restore(JSONObject state)throws Exception {token=state.getString("token");device=state.optString("device");directTarget=DirectAddressSettings.read(state);secret=device.isEmpty()?null:Base64.decode(state.getString("secret"),0);}
     JSONObject post(String path,JSONObject body)throws Exception{return post(path,body,false);}
     private JSONObject post(String path,JSONObject body,boolean file)throws Exception{return post(path,body,file,null,null,null,false,false);}
     private JSONObject post(String path,JSONObject body,boolean file,String route,PreviewRequest preview,String pictureKind,boolean renew,boolean candidates)throws Exception{
@@ -128,7 +130,7 @@ final class HostClient {
             String claim=u.getQueryParameter("claim");
             if(claim!=null)post("enroll/claim",new JSONObject().put("device",target).put("secret",claim));
             else if(!"active".equals(post("commerce/binding-state",new JSONObject().put("device",target)).optString("state")))throw new IOException("绑定码已失效，请在电脑端刷新后重试");
-            rpcLink=null;secret=key;device=target;return new JSONObject();
+            rpcLink=null;secret=key;directTarget=null;device=target;return new JSONObject();
         }
         if(!op.equals("remote")||secret==null)throw new IOException("请先绑定电脑");
         peer.Link direct=rpcLink;

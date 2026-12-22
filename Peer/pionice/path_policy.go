@@ -45,7 +45,7 @@ func (s *controllingSelector) applyPolicy(policy PathPolicy) {
 		if p.state == CandidatePairStateFailed {
 			continue
 		}
-		paths = append(paths, CandidatePath{ID: p.ID(), Preferred: preferredICEPair(policy, p), Valid: p.state == CandidatePairStateSucceeded,
+		paths = append(paths, CandidatePath{ID: p.ID(), Preferred: policy.PreferredICE(p.Local.Address(), p.Remote.Address()), Valid: p.state == CandidatePairStateSucceeded,
 			RTT: time.Duration(p.CurrentRoundTripTime() * float64(time.Second)), Age: time.Since(p.LastResponseReceivedAt()), Responses: p.ResponsesReceived()})
 	}
 	next, probes := policy.PlanICE(current.ID(), paths)
@@ -82,7 +82,36 @@ func (s *controllingSelector) applyPolicy(policy PathPolicy) {
 // a configured but unreachable network. Normal ICE never pays this delay.
 func (s *controllingSelector) initialChoice(fallback *CandidatePair) *CandidatePair {
 	policy, ok := s.agent.net.(PathPolicy)
-	if !ok || fallback == nil || preferredICEPair(policy, fallback) {
+	if !ok || fallback == nil {
+		return fallback
+	}
+	// Manual addresses compete with discovered paths. Break near ties only.
+	if direct, ok := policy.(interface{ HasPreferredICEEndpoint() bool }); ok && direct.HasPreferredICEEndpoint() {
+		fastest := fallback
+		var manual *CandidatePair
+		for _, pair := range s.agent.checklist {
+			if pair.state != CandidatePairStateSucceeded || pair.CurrentRoundTripTime() <= 0 ||
+				!s.isNominatable(pair.Local) || !s.isNominatable(pair.Remote) {
+				continue
+			}
+			if fastest.CurrentRoundTripTime() <= 0 || pair.CurrentRoundTripTime() < fastest.CurrentRoundTripTime() {
+				fastest = pair
+			}
+			if preferredICEPair(policy, pair) && (manual == nil || pair.CurrentRoundTripTime() < manual.CurrentRoundTripTime()) {
+				manual = pair
+			}
+		}
+		if manual != nil {
+			if manual.CurrentRoundTripTime() <= fastest.CurrentRoundTripTime()+0.010 {
+				return manual
+			}
+		} else if due := s.startTime.Add(80 * time.Millisecond); time.Now().Before(due) {
+			s.scheduleChoice(due)
+			return nil
+		}
+		return fastest
+	}
+	if preferredICEPair(policy, fallback) {
 		return fallback
 	}
 	var best *CandidatePair
@@ -101,16 +130,6 @@ func (s *controllingSelector) initialChoice(fallback *CandidatePair) *CandidateP
 	}
 	if best != nil {
 		return best
-	}
-	// A manual endpoint can arrive in a later trickle batch and needs a
-	// round trip before it can be nominated. Keep a fixed deadline from
-	// ICE startup so an unreachable endpoint cannot keep extending it.
-	if direct, ok := policy.(interface{ HasPreferredICEEndpoint() bool }); ok && direct.HasPreferredICEEndpoint() {
-		due := s.startTime.Add(700 * time.Millisecond)
-		if time.Now().Before(due) {
-			s.scheduleChoice(due)
-			return nil
-		}
 	}
 	if pending && time.Since(s.startTime) < 200*time.Millisecond {
 		return nil

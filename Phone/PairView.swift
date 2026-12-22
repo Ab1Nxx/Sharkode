@@ -476,7 +476,7 @@ struct PhoneSettings: View {
                             showingConnectionDetail = true
                         } label: {
                             HStack {
-                                Label("直连设置",systemImage:"link")
+                                Label("高级直连设置",systemImage:"link")
                                 Spacer()
                                 Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
                             }.settingsRow()

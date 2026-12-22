@@ -66,6 +66,8 @@ private struct DirectAddressEditor: View {
     @State private var address = ""
     @State private var port = ""
     @State private var saveFailed = false
+    @State private var result = ""
+    @State private var checking = false
     @FocusState private var focused: Field?
 
     private enum Field: Hashable { case address, port }
@@ -131,6 +133,21 @@ private struct DirectAddressEditor: View {
                 Text("UDP 端口可留空，或填写 1–65535。")
                     .font(.footnote).foregroundStyle(.orange)
             }
+            Button(checking ? "正在检查…" : "检查地址解析") {
+                guard let target = hint else { return }
+                focused = nil
+                checking = true
+                result = ""
+                Task {
+                    let value = await Task.detached { PeerCheckDirectTarget(target.address, target.port) }.value
+                    checking = false
+                    guard target == hint else { return }
+                    result = ["invalid", "unresolved"].contains(value) ? "未找到可用地址，请检查网络或域名。" : "地址可用（\(value)）。端口与电脑连通性将在连接时验证。"
+                }
+            }
+            .disabled(hint == nil || checking)
+            .onChange(of: hint) { result = "" }
+            if !result.isEmpty { Text(result).font(.footnote).foregroundStyle(.secondary) }
             Button("保存并应用") { if let hint { save(hint) } }
                 .disabled(hint == nil || hint == saved)
                 .accessibilityIdentifier("direct-target-save")

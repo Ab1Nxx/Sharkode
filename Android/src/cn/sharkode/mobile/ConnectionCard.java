@@ -12,6 +12,7 @@ final class ConnectionCard extends LinearLayout {
     private static final String[] LABELS={"局域网直连","IPv6 公网直连","IPv4 NAT 穿透直连","Tailscale 虚拟网络直连","服务器中转"};
     private final Main app;
     private final TextView title;
+    private final TextView[] names=new TextView[5];
     private final TextView[] labels=new TextView[5];
     private final int[] phases=new int[5],ms=new int[5];
     private final String initial;
@@ -39,7 +40,7 @@ final class ConnectionCard extends LinearLayout {
             LinearLayout row=new LinearLayout(app);row.setGravity(Gravity.CENTER_VERTICAL);
             row.setMinimumHeight(app.dp(32));
             TextView name=app.text(LABELS[i],14);name.setTextColor(0xfff6f6f7);name.setGravity(Gravity.START);
-            row.addView(name,new LayoutParams(0,-2,1));
+            names[i]=name;row.addView(name,new LayoutParams(0,-2,1));
             labels[i]=app.text("",12);row.addView(labels[i],new LayoutParams(-2,-2));addView(row);
         }
         render();
@@ -81,6 +82,7 @@ final class ConnectionCard extends LinearLayout {
                     JSONObject value=report.optJSONObject(KEYS[i]);
                     int p=value==null?0:value.optInt("phase");
                     phases[i]=failed&&(p==2||p==4)?1:p;
+                    names[i].setText(phases[i]==4&&value!=null&&value.optBoolean("manual")?"手动直连":LABELS[i]);
                     ms[i]=value==null||phases[i]<3?0:value.optInt("ms");
                 }
                 render();
@@ -95,7 +97,7 @@ final class ConnectionCard extends LinearLayout {
         if(finished)return;
         finished=true;
         if(shown==0)return;
-        for(int i=0;i<4;i++)if(phases[i]==2||(!direct&&phases[i]==4)){phases[i]=0;ms[i]=0;}
+        for(int i=0;i<4;i++)if(phases[i]==2||(!direct&&phases[i]==4)){phases[i]=0;ms[i]=0;names[i].setText(LABELS[i]);}
         phases[4]=direct?0:4;
         render();
         animate().alpha(0).setStartDelay(SystemClock.elapsedRealtime()-shown>350?620:0)

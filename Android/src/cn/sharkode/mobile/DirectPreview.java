@@ -60,8 +60,10 @@ final class DirectPreview {
         volatile peer.Link viewer;
         private boolean handedOff;
         private final String scope;
-        Pending(Context context,String preference){
-            scope=cellularInterface(context,preference);
+        private final DirectAddressSettings.Target target;
+        Pending(Context context,String preference,HostClient host){
+            target=host.directTarget;
+            scope=target==null?cellularInterface(context,preference):"";
         }
         private CompletableFuture<peer.Link> preparation;
         synchronized void discardPreparation(){
@@ -93,6 +95,7 @@ final class DirectPreview {
             viewer=peer;
             try{
                 check();
+                if(target!=null)peer.setDirectTarget(target.address,target.port);
                 peer.enableVideoReceiver();
                 return peer;
             }catch(Exception failed){peer.close();throw failed;}
@@ -319,7 +322,7 @@ final class DirectPreview {
         boolean recent=hint!=null&&hint.matches(host,path,start);
         Pending local=null;
         if(!recent&&!device.isEmpty()&&channel==null&&negotiating==null&&!attempts.retry()&&attempts.due(start)){
-            local=new Pending(ctx,preference);
+            local=new Pending(ctx,preference,host);
             preview.onCancel(local::discardPreparation);
             local.gather(preference);
         }
@@ -334,7 +337,7 @@ final class DirectPreview {
                         &&(!Main.isDisplay(win)||caps.optBoolean("displayVideo")));
             if(use&&local!=null&&SystemClock.elapsedRealtime()-start<10000
                     &&preference.equals(ConnectionPreference.selected(ctx).value)
-                    &&local.scope.equals(cellularInterface(ctx,preference))&&local.claim()){
+                    &&local.target==host.directTarget&&local.scope.equals(local.target==null?cellularInterface(ctx,preference):"")&&local.claim()){
                 negotiate(ctx,host,false,local);
             }
             return use;
@@ -368,7 +371,7 @@ final class DirectPreview {
         boolean retry=replacing||attempts.retry(), trickle=trickleHost==host;
         OpeningTrace trace=replacing?null:context.opening;
         if(trace!=null)trace.attempt();
-        Pending attempt=local!=null?local:new Pending(ctx,preference);
+        Pending attempt=local!=null?local:new Pending(ctx,preference,host);
         pending=attempt;
         negotiating=CompletableFuture.supplyAsync(()->{
             try{return new Link(ctx,host,retry,preference,trickle,trace,attempt);}catch(Exception e){throw new CompletionException(e);}

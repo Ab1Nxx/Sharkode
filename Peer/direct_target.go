@@ -255,3 +255,35 @@ func (p *Link) addDirectCandidates(lines []string) {
 		_ = p.pc.AddICECandidate(w.ICECandidateInit{Candidate: "candidate:" + line})
 	}
 }
+
+// CheckDirectTarget checks address resolution only. ICE validates the paired host.
+func CheckDirectTarget(address string, port int) string {
+	if !ValidDirectTarget(address, port) {
+		return "invalid"
+	}
+	ips := []netip.Addr{}
+	if ip, e := netip.ParseAddr(address); e == nil {
+		ips = append(ips, ip.Unmap())
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		ips, _ = net.DefaultResolver.LookupNetIP(ctx, "ip", address)
+	}
+	var v4, v6 bool
+	for _, ip := range boundedDirectIPs(ips) {
+		if ip.Is4() {
+			v4 = true
+		} else {
+			v6 = true
+		}
+	}
+	switch {
+	case v4 && v6:
+		return "IPv4 + IPv6"
+	case v4:
+		return "IPv4"
+	case v6:
+		return "IPv6"
+	}
+	return "unresolved"
+}

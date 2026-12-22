@@ -369,6 +369,10 @@ public class Main extends Activity {
         TextView filing=text("Community",11);filing.setTextColor(0xff777772);filing.setPadding(0,dp(18),0,dp(12));sheet.body.addView(filing);
         sheet.show();
     }
+    void refreshDirectAddress(){
+        video.execute(direct::close);
+        if(watching())start();
+    }
     private void connectionPreferences(){
         StationSheet sheet=new StationSheet(this,"连接与画质");
         sheet.navigationPage("连接与画质");
@@ -376,6 +380,7 @@ public class Main extends Activity {
         TextView connection=sheet.action(content,"连接方式    "+ConnectionPreference.selected(this).title,0xff171719,()->{});
         settingsIcon(connection,"network");
         connection.setOnClickListener(v->chooseConnection(connection));
+        settingsIcon(sheet.action(content,"高级直连设置",0xff171719,()->DirectAddressSettings.show(this)),"network");
         TextView background=sheet.action(content,"后台断开时间    "+BackgroundConnection.selected(getPreferences(0)).title,0xff171719,()->{});
         settingsIcon(background,"history");
         background.setOnClickListener(v->{
