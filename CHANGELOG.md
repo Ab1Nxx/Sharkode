@@ -1,5 +1,9 @@
 # 修改记录
 
+## 待发布 · Android 局部放大
+
+- 在普通远控画面上长按可放大局部文字，滑动查看，松手收起。全屏时从「更多操作 → 局部放大」启用一次，保留触控板原有的长按拖拽。
+
 ## 2026-12-22 · 高级直连设置
 
 - 感谢 [Kerwin (@JinHaocong)](https://github.com/JinHaocong) 贡献 [#62](https://github.com/challmy/Sharkode/pull/62)。在 iPhone、iPad、Android 的「设置 → 连接与画质 → 高级直连设置」中，可为已绑定电脑单独设置 IPv4、IPv6 或 DDNS。安卓请先切换至目标电脑。地址随本机绑定保存，支持恢复自动发现。

@@ -9,7 +9,8 @@ import android.widget.ImageView;
 /** Stable video surface. The frame, touch mapping and edge wash share this rectangle. */
 final class RemoteViewport extends FrameLayout {
     private final Main app;
-    private static final java.util.concurrent.Executor edgeSampler=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final ScreenTouch touch;
+    static final java.util.concurrent.Executor edgeSampler=java.util.concurrent.Executors.newSingleThreadExecutor();
     final RectF image=new RectF();
     private final Matrix matrix=new Matrix();
     private final Paint light=new Paint(Paint.FILTER_BITMAP_FLAG);
@@ -35,9 +36,22 @@ final class RemoteViewport extends FrameLayout {
         for(View v:new View[]{video,still}){
             v.setPivotX(0);v.setPivotY(0);addView(v);
         }
-        setOnTouchListener(new ScreenTouch(app));
+        touch=new ScreenTouch(app);
+        setOnTouchListener(touch);
+    }
+    boolean reading(){return touch.reading();}
+    @Override public void onWindowFocusChanged(boolean focused){
+        if(!focused)touch.cancel();
+        super.onWindowFocusChanged(focused);
+    }
+    @Override protected void onDetachedFromWindow(){
+        touch.cancel();super.onDetachedFromWindow();
+    }
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        touch.cancel();super.onSizeChanged(w,h,oldW,oldH);
     }
     void reset(){
+        touch.cancel();
         revision++;sample=null;sampled=0;zoom=1;cx=cy=.5f;manual=false;
         light.setShader(null);requestLayout();invalidate();
     }
@@ -96,6 +110,7 @@ final class RemoteViewport extends FrameLayout {
         invalidate();
     }
     void refresh(){
+        if(full)app.fullscreen.refreshLens();else touch.frameAvailable();
         if(full||image.isEmpty()||Math.max(image.left,image.top)<=1||copying||!isAttachedToWindow())return;
         long now=android.os.SystemClock.uptimeMillis();
         if(sample!=null&&now-sampled<220)return;

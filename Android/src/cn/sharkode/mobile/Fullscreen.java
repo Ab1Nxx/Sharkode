@@ -24,6 +24,7 @@ final class Fullscreen {
         if(!active()||app.voiceDock.recording()||app.sky.active)return;
         menu=new PopupMenu(app,more);
         Menu items=menu.getMenu();
+        items.add(0,5,0,"局部放大");
         items.add(0,1,0,"文件传输");
         items.add(0,2,1,"手机输入法").setEnabled(canControl());
         if(app.sky.available())items.add(0,3,2,app.sky.title()).setEnabled(canControl());
@@ -32,6 +33,12 @@ final class Fullscreen {
             if(!active())return true;
             if(item.getItemId()==3||item.getItemId()==4)app.haptic(more,HapticFeedbackConstants.CLOCK_TICK);
             switch(item.getItemId()){
+                case 5:
+                    if(keys!=null)closeKeys();
+                    voiceChanged();
+                    ((ToolsLayer)overlay).readNext=true;
+                    app.temporaryNote("在画面上按住滑动查看，松手结束");
+                    break;
                 case 1:app.files();break;
                 case 2:if(keys!=null)closeKeys();app.stage.editOnPhone();voiceChanged();break;
                 case 3:app.sky.toggle(more);break;
@@ -172,6 +179,39 @@ final class Fullscreen {
     }
     private final class ToolsLayer extends FrameLayout {
         ToolsLayer(){super(app);}
+        // The normal full-screen pad owns long presses for dragging. Only divert
+        // one gesture when the user explicitly requests the lens from More.
+        private boolean readNext;
+        private RemoteLoupe lens;
+        private void closeLens(){
+            if(lens!=null){lens.close();lens=null;}
+        }
+        @Override public boolean dispatchTouchEvent(MotionEvent event){
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                closeLens();
+                if(readNext){
+                    readNext=false;
+                    float x=event.getX(),y=event.getY();
+                    if(!app.display.image.contains(x,y))return true;
+                    lens=new RemoteLoupe(app,app.display);
+                    lens.open(x,y);
+                    return true;
+                }
+            }
+            if(lens==null)return super.dispatchTouchEvent(event);
+            if(action==MotionEvent.ACTION_MOVE&&event.getPointerCount()==1)
+                lens.move(event.getX(),event.getY());
+            else closeLens();
+            return true;
+        }
+        @Override public void onWindowFocusChanged(boolean focused){
+            if(!focused){readNext=false;closeLens();}
+            super.onWindowFocusChanged(focused);
+        }
+        @Override protected void onDetachedFromWindow(){
+            closeLens();super.onDetachedFromWindow();
+        }
         @Override protected void onMeasure(int width,int height){
             super.onMeasure(width,height);
             int available=Math.max(1,getMeasuredWidth()-app.dp(16));
@@ -184,6 +224,15 @@ final class Fullscreen {
             super.onLayout(changed,l,t,r,b);
             if(this==overlay)place();
         }
+    }
+    void refreshLens(){
+        if(overlay==null)return;
+        RemoteLoupe lens=((ToolsLayer)overlay).lens;
+        if(lens!=null)lens.frameAvailable();
+    }
+    void toolbarBounds(android.graphics.RectF out){
+        if(buttons==null||!buttons.isShown()){out.setEmpty();return;}
+        out.set(buttons.getX(),buttons.getY(),buttons.getX()+buttons.getWidth(),buttons.getY()+buttons.getHeight());
     }
     private boolean checking;
     private int previousUi;
@@ -276,6 +325,8 @@ final class Fullscreen {
     }
     boolean back(){
         if(!active())return false;
+        ToolsLayer layer=(ToolsLayer)overlay;
+        if(layer.readNext||layer.lens!=null){layer.readNext=false;layer.closeLens();return true;}
         if(app.stage.editing())app.stage.dismissPhone();else if(keys!=null)toggleKeys();else exit();
         return true;
     }
