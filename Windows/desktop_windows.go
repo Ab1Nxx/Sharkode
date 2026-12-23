@@ -125,10 +125,17 @@ func describeWindow(hwnd uintptr) catalogWindow {
 			w.cloaked = cloaked != 0
 		}
 	}
-	if strings.TrimSpace(w.title) == "" {
-		w.large = r.right-r.left >= 240 && r.bottom-r.top >= 120
-		owner, _, _ := user.NewProc("GetWindow").Call(hwnd, 4) // GW_OWNER
+	untitled := strings.TrimSpace(w.title) == ""
+	if untitled || w.class == "#32770" {
+		owner, _, err := user.NewProc("GetWindow").Call(hwnd, 4) // GW_OWNER
 		w.owned = owner != 0
+		if !w.owned && !untitled {
+			valid, _, _ := user.NewProc("IsWindow").Call(hwnd)
+			w.ownerUnknown = err != syscall.Errno(0) || valid == 0
+		}
+	}
+	if untitled {
+		w.large = r.right-r.left >= 240 && r.bottom-r.top >= 120
 	}
 	return w
 }

@@ -6,6 +6,7 @@ import "strings"
 // a fresh, visible, non-minimized windowGeometry for the same PID and HWND.
 type catalogWindow struct {
 	visible, minimized, bounds, owned, large, cloaked bool
+	ownerUnknown                                      bool
 	style, extended                                   uint32
 	title, class                                      string
 }
@@ -30,9 +31,10 @@ func (w catalogWindow) selectable() bool {
 		return false
 	}
 	titled := strings.TrimSpace(w.title) != ""
-	// Keep actionable standard dialogs even when they use WS_EX_TOOLWINDOW.
+	// Keep owned tool dialogs, including modal prompts. Err on the side of
+	// keeping a dialog if Windows could not determine its owner.
 	if w.extended&tool != 0 {
-		return titled && w.class == "#32770"
+		return titled && w.class == "#32770" && (w.owned || w.ownerUnknown)
 	}
 	if titled {
 		return true

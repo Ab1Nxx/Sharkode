@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- Windows 窗口列表过滤带标题的桌面、任务栏、工具浮窗和系统隐藏窗口，保留普通应用、最小化窗口和可操作的标准对话框（[#71](https://github.com/challmy/Sharkode/issues/71)）。
+- Windows 窗口列表隐藏桌面、任务栏、系统隐藏窗口及辅助工具窗。带工具窗口标记的标准对话框仅在确认无所属窗口时隐藏（[#71](https://github.com/challmy/Sharkode/issues/71)）。
 
 ## 2026-12-23 · Android 直接触控和局部放大、Canvas 会话过滤
 
