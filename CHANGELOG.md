@@ -1,5 +1,11 @@
 # 修改记录
 
+## 2026-12-23 · iOS 系统 VPN 手动直连
+
+- 修复 iPhone 通过 Surge 等系统 VPN 手动直连 Mac 时，地址解析成功却回退到服务器中转的问题。iOS 让系统为手填的 Tailnet 地址或 VPN 合成地址选择 UDP 出口，Mac 按需接收 VPN 交付到本机回环接口的连接请求。
+- 两端更新后，使用这类地址时可留空 UDP 端口。Mac 确认监听就绪后，iOS 才会尝试对应端口，连接仍需通过 ICE 校验。
+- 改善双栈 VPN 和多网卡的选路，避免对同一 VPN 目标重复发包。修复 Mac 重连复用源端口、内置 Tailscale 与手动直连提示重合，以及仅有回环监听时的协商问题。
+
 ## 2026-12-22 · 高级直连设置
 
 - 感谢 [Kerwin (@JinHaocong)](https://github.com/JinHaocong) 贡献 [#62](https://github.com/challmy/Sharkode/pull/62)。在 iPhone、iPad、Android 的「设置 → 连接与画质 → 高级直连设置」中，可为已绑定电脑单独设置 IPv4、IPv6 或 DDNS。安卓请先切换至目标电脑。地址随本机绑定保存，支持恢复自动发现。
