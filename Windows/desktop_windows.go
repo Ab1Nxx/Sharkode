@@ -112,16 +112,23 @@ func describeWindow(hwnd uintptr) catalogWindow {
 	var r rect
 	ok, _, _ := user.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&r)))
 	w := catalogWindow{visible: true, minimized: minimized != 0, bounds: ok != 0 && r.right > r.left && r.bottom > r.top, title: titleOf(hwnd)}
+	// Titled windows can also be shell surfaces, tool palettes or overlays.
+	var class [256]uint16
+	user.NewProc("GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&class[0])), uintptr(len(class)))
+	w.class = syscall.UTF16ToString(class[:])
+	style, _, _ := user.NewProc("GetWindowLongW").Call(hwnd, 0xfffffff0)
+	extended, _, _ := user.NewProc("GetWindowLongW").Call(hwnd, 0xffffffec)
+	w.style, w.extended = uint32(style), uint32(extended)
+	if !w.minimized {
+		var cloaked uint32
+		if err := windows.DwmGetWindowAttribute(windows.HWND(hwnd), windows.DWMWA_CLOAKED, unsafe.Pointer(&cloaked), uint32(unsafe.Sizeof(cloaked))); err == nil {
+			w.cloaked = cloaked != 0
+		}
+	}
 	if strings.TrimSpace(w.title) == "" {
-		var class [256]uint16
-		user.NewProc("GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&class[0])), uintptr(len(class)))
-		w.class = syscall.UTF16ToString(class[:])
 		w.large = r.right-r.left >= 240 && r.bottom-r.top >= 120
 		owner, _, _ := user.NewProc("GetWindow").Call(hwnd, 4) // GW_OWNER
 		w.owned = owner != 0
-		style, _, _ := user.NewProc("GetWindowLongW").Call(hwnd, 0xfffffff0)
-		extended, _, _ := user.NewProc("GetWindowLongW").Call(hwnd, 0xffffffec)
-		w.style, w.extended = uint32(style), uint32(extended)
 	}
 	return w
 }
