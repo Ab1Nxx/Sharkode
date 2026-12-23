@@ -1,5 +1,11 @@
 # 修改记录
 
+## 2026-12-23 · Android 直接触控和局部放大、Canvas 会话过滤
+
+- 采用 [@otaku-8bit 的 #64](https://github.com/challmy/Sharkode/pull/64) 并改为可选模式。在全屏「更多」切换触摸板或直接触控。点按定位、长按拖动，横屏为左侧触摸板和右侧鼠标键预留空间。配套桌面端支持按住右键拖动。松手、取消、失焦时释放，电脑端保留超时保护。
+- 采用 [#63](https://github.com/challmy/Sharkode/pull/63) 的局部放大镜。默认关闭，在「用户偏好」开启后，普通画面长按查看，全屏从「更多」单次使用。
+- 借鉴 [@snuffpic 的 #60](https://github.com/challmy/Sharkode/pull/60)，Mac 端过滤 Claude 上下文压缩摘要并按记录 UUID 去重。不重启本机代理进程。
+
 ## 2026-12-23 · iOS 系统 VPN 手动直连
 
 - 修复 iPhone 通过 Surge 等系统 VPN 手动直连 Mac 时，地址解析成功却回退到服务器中转的问题。iOS 让系统为手填的 Tailnet 地址或 VPN 合成地址选择 UDP 出口，Mac 按需接收 VPN 交付到本机回环接口的连接请求。
