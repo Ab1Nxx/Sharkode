@@ -63,6 +63,10 @@ struct LocalPointer {
             p.x = min(1,max(0,p.x+dx)); p.y = min(1,max(0,p.y+dy))
             point = p; movedAt = now; awaiting = nil
             return kind == "move" ? .pointerMove(p.x,p.y) : .padRelative("dragMoveTo",p.x,p.y)
+        case "dragDownTo","dragMoveTo","rightDownTo":
+            point=CGPoint(x:dx,y:dy); movedAt=now; awaiting=nil
+            return gesture
+        case "rightDown": return .padRelative("rightDownTo",p.x,p.y)
         case "dragDown": return .padRelative("dragDownTo",p.x,p.y)
         case "click": return .click(p.x,p.y)
         case "secondary": return .secondaryClick(p.x,p.y)
@@ -174,6 +178,7 @@ struct Snapshot: Codable {
     var companionPreview:Bool? = nil
     var independentInput:Bool? = nil
     var remoteMicrophone:Bool? = nil
+    var remotePilot:Bool? = nil
     var systemAudio:Bool? = nil
     var peerPointer:Bool? = nil
     var deltaVideo:Bool? = nil
@@ -190,6 +195,7 @@ struct Snapshot: Codable {
     var supportsManualInput: Bool? = nil
     var supportsCommandHold:Bool? = nil
     var supportsWindowsKeys:Bool? = nil
+    var supportsRightDrag: Bool? = nil
     var supportsLiveDrag: Bool? = nil
     var supportsRelativePad: Bool? = nil
     var relayRelativePad: Bool? = nil
@@ -523,6 +529,7 @@ struct ChatCall: Codable {
   var answers: [String:String]?
   var before: String?
   var timeline: Bool?
+  var searchText: String?
   var chatOptions: String?
   var modelID: String?
   var effort: String?
@@ -530,6 +537,7 @@ struct ChatCall: Codable {
   var macIDs: [UUID]?
   var folderID: UUID?
   var revision: String?
+  var eventCursor: String?
   var cursor: String?
   var offsets: [String: ChatPosition]?
   var workspace:String?
@@ -552,6 +560,8 @@ struct ChatThread: Codable, Identifiable {
   var workspace:String?
   var project:String?
   var access:String?
+  var canSearch:Bool?
+  var desktopTextOnly:Bool?
   var liveID:String?
   var agentName:String {provider ?? "Codex"}
   var label:String { [agentName,project,access].compactMap{$0}.joined(separator:" · ") }
@@ -618,6 +628,9 @@ struct ChatPage: Codable {
   var lines: [ChatLine] = []
   var question: ChatQuestion?
   var revision: String?
+  var searchBefore: String?
+  var partialLine: Bool?
+  var eventCursor: String?
   var more = false
   var cursor: String?
   var receipt: String?

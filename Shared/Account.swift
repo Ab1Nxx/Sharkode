@@ -83,7 +83,7 @@ actor SignalTime {
 final class SignalGate {
     private var seen = [UUID:Double]()
     func accept(_ id:UUID, expires:Double, now:Double) -> Bool {
-        guard (now...now+60).contains(expires) else {return false}
+        guard expires.isFinite, now.isFinite, (now...now+60).contains(expires) else {return false}
         if seen.count >= 512 {seen = seen.filter { $0.value >= now }}
         guard seen.count < 8192, seen[id] == nil else {return false}
         seen[id] = expires
@@ -108,8 +108,21 @@ struct CloudAccount: Codable {
     }()
     static let storage = "login"
     static let service = SharkodeService.activeHost
+    private var privateRouteKey:String {
+        "relay.route." + Data(SHA256.hash(data:Data((serviceHost+"/"+username).utf8))).base64EncodedString()
+    }
+    var privateRoute:String { UserDefaults.standard.string(forKey:privateRouteKey) ?? "off" }
+    var allowsOfficialVideo:Bool { privateRoute == "off" || privateRoute.hasSuffix("+official") }
+    func rememberRoute(_ value:String) {
+        guard ["off","auto","first","only","auto+official","first+official"].contains(value),value != privateRoute else {return}
+        UserDefaults.standard.set(value,forKey:privateRouteKey)
+    }
     var serviceHost: String { SharkodeService.host(host, port: port) }
-    static let client = URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    static let client: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpMaximumConnectionsPerHost = 24
+        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
+    }()
 
     private var clockKey:String { "\(serviceHost):\(port)" }
     func signalNow() async -> Double {
@@ -132,7 +145,7 @@ struct CloudAccount: Codable {
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = "POST"; request.httpBody = data
         if path.hasSuffix("/pull") { request.setValue("1", forHTTPHeaderField:"X-Sharkode-Upload-Meter") }
-        if path.hasSuffix("/pull") || path.hasSuffix("/call") || videoRoute != nil {
+        if path.hasPrefix("private-relay/") || path.hasSuffix("/pull") || path.hasSuffix("/call") || videoRoute != nil {
             request.setValue(Self.routeClient, forHTTPHeaderField:"X-Sharkode-Client")
             #if os(macOS) && canImport(SharkPeer)
             request.setValue("yes", forHTTPHeaderField:"X-Sharkode-Peer")
@@ -149,6 +162,8 @@ struct CloudAccount: Codable {
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
         if !token.isEmpty { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         let (body, response) = try await Self.client.data(for: request)
+        if path.hasSuffix("/call"),let response=response as? HTTPURLResponse,
+           let hint=response.value(forHTTPHeaderField:"X-Sharkode-Private") { rememberRoute(hint) }
         if let http=response as? HTTPURLResponse, (200...299).contains(http.statusCode),
            let date=http.value(forHTTPHeaderField:"Date") {
             await SignalTime.shared.observe(clockKey,date)
@@ -364,6 +379,7 @@ enum CloudTransport {
         case .videoWindow,.detailedWindow:videoRoute="relay";pictureKind="pull"
         default:videoRoute=nil
         }
+        if videoRoute == "relay" && !account.allowsOfficialVideo {throw LinkError("私有节点未连通，已关闭官方画面中转。")}
         let call = CloudCall(request: request, expires: (await account.signalNow()) + 15, stillDigest:previousStill.map{Data(SHA256.hash(data:$0))})
         let packet = try CloudPacket.seal(call, id: UUID(), pairing: pairing, direction: "call")
         let privacy:Bool
@@ -612,7 +628,7 @@ enum CloudDevice {
                         #endif
                         s.backgroundHold=true
                         s.independentInput=true;s.peerPointer=true;s.deltaVideo=true; s.directRPC=true;s.companionPreview=true
-                        s.peerAnswer = try await peer.answer(id,offer,server:account.serviceHost) { req in
+                        s.peerAnswer = try await peer.answer(id,offer,server:account.serviceHost,account:account,device:device) { req in
                             do { return try await execute(req) }
                             catch { return .rejected("未能确认执行结果，请查看电脑后再试。") }
                         };reply = .state(s) }

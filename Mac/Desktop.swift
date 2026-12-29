@@ -26,7 +26,7 @@ enum AgentControls {
         switch name.lowercased() {
         case "cursor": return "Cursor"
         case "opencode", "opencode desktop", "opencode-desktop": return "OpenCode"
-        case "antigravity", "antigravity ide", "google antigravity": return "Antigravity"
+        case "antigravity", "anti gravity", "antigravity ide", "google antigravity": return "Antigravity"
         case "deepseek harness", "deepseek-harness", "deepseekharness": return "DeepSeek Harness"
         default: return nil
         }
@@ -162,6 +162,31 @@ extension DesktopIO {
     func reveal(window: String) async throws { throw LinkError("设备无法切换桌面空间。") }
 }
 
+// A coalesced first packet can land outside the original Finder row before
+// AppKit starts its drag session. Preserve only the short initial trajectory.
+struct LiveDragPath {
+    let origin: CGPoint
+    private(set) var last: CGPoint
+    private var starting = true
+
+    init(_ point: CGPoint) { origin = point; last = point }
+
+    mutating func advance(to target: CGPoint) -> [CGPoint] {
+        defer { last = target }
+        guard starting else { return [target] }
+        let dx = target.x - last.x, dy = target.y - last.y
+        let length = hypot(dx,dy)
+        let distance = hypot(last.x-origin.x,last.y-origin.y)
+        if hypot(target.x-origin.x,target.y-origin.y) >= 9 { starting = false }
+        guard length > 3 else { return [target] }
+        var steps = [CGPoint]()
+        for offset: CGFloat in [3,6,9] where offset < length && distance + offset <= 9 {
+            steps.append(CGPoint(x:last.x + dx*offset/length,y:last.y + dy*offset/length))
+        }
+        return steps + [target]
+    }
+}
+
 @MainActor
 final class MacDesktop: DesktopIO {
     var inputEnabled: Bool { AXIsProcessTrusted() }
@@ -200,6 +225,7 @@ final class MacDesktop: DesktopIO {
         }
         return true
     }
+    private var liveDragPath:LiveDragPath?
     private var rightDrag=false
     private var previousMouseDown:(time:TimeInterval,point:CGPoint)?
     private var clickCount:Int64=1
@@ -208,6 +234,7 @@ final class MacDesktop: DesktopIO {
         guard let timeout=dragTimeout else{return}
         timeout.cancel()
         dragTimeout=nil
+        liveDragPath=nil
         if let point=CGEvent(source:nil)?.location {
             let up=CGEvent(mouseEventSource:nil,mouseType:rightDrag ? .rightMouseUp : .leftMouseUp,mouseCursorPosition:point,mouseButton:rightDrag ? .right : .left)
             up?.setIntegerValueField(.mouseEventClickState,value:clickCount)
@@ -572,8 +599,8 @@ final class MacDesktop: DesktopIO {
         return areas[0]
     }
 
-    func deliverCanvas(_ provider:String,_ id:String,_ text:String)throws->Bool {
-        guard inputEnabled,AXIsProcessTrusted(),UUID(uuidString:id) != nil else{return false}
+    func canvasTargets(_ provider:String,_ id:String)->[WindowTarget] {
+        guard inputEnabled,AXIsProcessTrusted(),UUID(uuidString:id) != nil else{return []}
         let bundles:Set<String>=provider=="Codex" ? ["com.openai.codex","com.openai.chat"] : ["com.anthropic.claudefordesktop"]
         var matches=[WindowTarget]()
         for (key,window) in listed {
@@ -585,6 +612,11 @@ final class MacDesktop: DesktopIO {
                   canvasDocument(ax,provider,id) != nil else{continue}
             matches.append(WindowTarget(id:key,app:owner.applicationName,title:window.title ?? ""))
         }
+        return matches
+    }
+
+    func deliverCanvas(_ provider:String,_ id:String,_ text:String)throws->Bool {
+        let matches = canvasTargets(provider,id)
         guard !matches.isEmpty else{return false}
         guard matches.count==1 else{throw LinkError("多个窗口打开了同一会话，请保留一个后再发送。")}
         _ = try canvasText(matches[0],message:text,binding:(provider,id))
@@ -803,16 +835,22 @@ final class MacDesktop: DesktopIO {
 
     private func retireCapture() {
         captureRevision &+= 1
-        openingStream?.cancelOpening()
+        let opening = openingStream
+        opening?.cancelOpening()
         openingStream = nil
         releaseReading?.cancel()
         releaseReading = nil
         streamDisplay = nil
-        if let old = readingStream {
-            old.cancelOpening()
+        let old = readingStream
+        old?.cancelOpening()
+        readingStream = nil
+        if opening != nil || old != nil {
             let prior = stoppingReading
-            stoppingReading = Task { await prior?.value; await old.stop() }
-            readingStream = nil
+            stoppingReading = Task {
+                await prior?.value
+                if let opening { await opening.stop() }
+                if let old, old !== opening { await old.stop() }
+            }
         }
     }
 
@@ -1703,6 +1741,7 @@ final class MacDesktop: DesktopIO {
                    hypot(pointer.x-last.point.x,pointer.y-last.point.y)<4 {clickCount=2}
                 previousMouseDown = rightDrag || clickCount==2 ? nil : (now,pointer)
                 down.setIntegerValueField(.mouseEventClickState,value:clickCount)
+                liveDragPath = LiveDragPath(pointer)
                 down.post(tap:.cghidEventTap)
                 renewDrag()
                 return
@@ -1712,7 +1751,23 @@ final class MacDesktop: DesktopIO {
                 if absolute || dx != 0 || dy != 0 {
                     previousMouseDown=nil
                     let point=try location(ex,ey,bounds)
-                    CGEvent(mouseEventSource:nil,mouseType:rightDrag ? .rightMouseDragged : .leftMouseDragged,mouseCursorPosition:point,mouseButton:rightDrag ? .right : .left)?.post(tap:.cghidEventTap)
+                    guard var path=liveDragPath else { return }
+                    var previous=path.last
+                    let steps=rightDrag ? [point] : path.advance(to:point)
+                    liveDragPath=rightDrag ? LiveDragPath(point) : path
+                    for (index,step) in steps.enumerated() {
+                        if index > 0 { try await Task.sleep(for:.milliseconds(8)) }
+                        guard dragTimeout != nil else { return }
+                        guard let move=CGEvent(mouseEventSource:nil,mouseType:rightDrag ? .rightMouseDragged : .leftMouseDragged,mouseCursorPosition:step,mouseButton:rightDrag ? .right : .left) else {
+                            releaseDrag()
+                            throw LinkError("无法生成拖动事件。")
+                        }
+                        move.setIntegerValueField(.mouseEventDeltaX,value:Int64(step.x.rounded()-previous.x.rounded()))
+                        move.setIntegerValueField(.mouseEventDeltaY,value:Int64(step.y.rounded()-previous.y.rounded()))
+                        move.setIntegerValueField(.mouseEventClickState,value:clickCount)
+                        move.post(tap:.cghidEventTap)
+                        previous=step
+                    }
                 }
                 renewDrag()
                 return
@@ -2307,7 +2362,13 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         weakDirect == PeerCapture.weakDirect && prioritizeFrames == PeerCapture.prioritizeFrames && paceVideo == PeerCapture.paceVideo &&
         compactVideo == PeerCapture.compactVideo && quality == PeerCapture.quality
     }
+    private final class SendableCodecBox: @unchecked Sendable {
+        let session: VTCompressionSession
+        init(_ session: VTCompressionSession) { self.session = session }
+    }
     private let codec: VTCompressionSession?
+    private let codecLock = NSLock()
+    private var codecInvalidated = false
     private let stream: SCStream
     private let captureQueue = DispatchQueue(label:"Sharkode.reading.frames", qos:.userInitiated)
     private let sourceFilter: SCContentFilter
@@ -2338,6 +2399,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
     private var refreshRequested=false
     private var lastKeyframe = -Double.infinity
     private var appliedRate: Int?
+    private var pendingRate: Int?
     private var directBudget = DirectVideoBudget()
 
     init(id: String, filter: SCContentFilter, bounds: CGRect, title: String, video: Bool) throws {
@@ -2426,7 +2488,61 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue:captureQueue)
     }
 
-    deinit { if let codec { VTCompressionSessionInvalidate(codec) } }
+    deinit {
+        guard let codec else { return }
+        let shouldInvalidate = codecLock.withLock { () -> Bool in
+            guard !codecInvalidated else { return false }
+            codecInvalidated = true
+            return true
+        }
+        if shouldInvalidate {
+            VTCompressionSessionInvalidate(codec)
+        }
+    }
+
+    private enum CodecAccess {
+        case none
+        case active(VTCompressionSession)
+        case invalidated
+    }
+
+    // Coalesce video budget changes while capture is busy. A failed write
+    // remains eligible for retry even when the budget itself hasn't changed.
+    private func requestBitrate(_ rate: Int) {
+        guard codec != nil else { return }
+        let enqueue = codecLock.withLock { () -> Bool in
+            guard !codecInvalidated else { return false }
+            if pendingRate != nil { pendingRate = rate; return false }
+            guard appliedRate != rate else { return false }
+            pendingRate = rate
+            return true
+        }
+        guard enqueue else { return }
+        captureQueue.async(execute: DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            let latest = self.codecLock.withLock { () -> Int? in
+                defer { self.pendingRate = nil }
+                guard !self.codecInvalidated, self.pendingRate != self.appliedRate else { return nil }
+                self.appliedRate = nil
+                return self.pendingRate
+            }
+            if let latest { self.applyBitrateOnCaptureQueue(latest) }
+        })
+    }
+
+    private func accessCodecOnCaptureQueue() -> CodecAccess {
+        guard let codec else { return .none }
+        return codecLock.withLock { codecInvalidated ? .invalidated : .active(codec) }
+    }
+
+    private func applyBitrateOnCaptureQueue(_ rate: Int) {
+        guard case .active(let codec) = accessCodecOnCaptureQueue() else { return }
+        guard VTSessionSetProperty(codec, key: kVTCompressionPropertyKey_AverageBitRate, value: NSNumber(value: rate)) == noErr else { return }
+        let limits = [idleDirect ? VideoPictureGate.burstBytes(rate) : rate / 5, 1] as CFArray
+        if VTSessionSetProperty(codec, key: kVTCompressionPropertyKey_DataRateLimits, value: limits) == noErr {
+            codecLock.withLock { appliedRate = rate }
+        }
+    }
 
     @MainActor func expired(after time:Double) -> Bool {
         hasVideo && ProcessInfo.processInfo.systemUptime - time > (activating == nil ? 2 : 6)
@@ -2586,6 +2702,26 @@ private final class ReadingStream: NSObject, SCStreamOutput {
         await activating?.value
         try? stream.removeStreamOutput(self, type: .screen)
         try? await stream.stopCapture()
+        let box: SendableCodecBox? = await withCheckedContinuation { continuation in
+            captureQueue.async(execute: DispatchWorkItem { [weak self] in
+                guard let self, let codec = self.codec else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let claimed = self.codecLock.withLock { () -> Bool in
+                    guard !self.codecInvalidated else { return false }
+                    self.codecInvalidated = true
+                    return true
+                }
+                continuation.resume(returning: claimed ? SendableCodecBox(codec) : nil)
+            })
+        }
+        if let box {
+            await Task.detached(priority: .utility) {
+                VTCompressionSessionCompleteFrames(box.session, untilPresentationTimeStamp: .invalid)
+                VTCompressionSessionInvalidate(box.session)
+            }.value
+        }
     }
 
     func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
@@ -2618,7 +2754,12 @@ private final class ReadingStream: NSObject, SCStreamOutput {
 
     private func consume(_ sample: CMSampleBuffer, _ buffer: CVPixelBuffer) {
         let now = ProcessInfo.processInfo.systemUptime
-        if let codec {
+        switch accessCodecOnCaptureQueue() {
+        case .invalidated:
+            return
+        case .none:
+            break
+        case .active(let codec):
             // A nominal 60 Hz display can deliver just before the 1/60 boundary.
             // Sample with headroom, then cap by capture PTS (not callback arrival).
             let pts=sample.presentationTimeStamp.seconds
@@ -2743,13 +2884,7 @@ private final class ReadingStream: NSObject, SCStreamOutput {
             budget = directBudget.rate(compact:compactVideo, refresh:PeerCapture.refreshVideo || oversized,
                                        now:ProcessInfo.processInfo.systemUptime,manualRate:target,oversized:oversized,weak:weakDirect)
         }
-        if let codec, let rate = budget, appliedRate != rate {
-            if VTSessionSetProperty(codec,key:kVTCompressionPropertyKey_AverageBitRate,value:NSNumber(value:rate)) == noErr {
-                appliedRate = rate
-                let limits = [idleDirect ? VideoPictureGate.burstBytes(rate) : rate/5, 1] as CFArray
-                VTSessionSetProperty(codec,key:kVTCompressionPropertyKey_DataRateLimits,value:limits)
-            }
-        }
+        if let rate = budget { requestBitrate(rate) }
         if PeerCapture.refreshVideo { lock.withLock { refreshRequested=true } }
         let existing=samples(after:time)
         // Joining a moving, already encoded window can otherwise send up to

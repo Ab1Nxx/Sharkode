@@ -10,7 +10,7 @@ final class Fullscreen {
     private final Main app;
     private FrameLayout overlay;
     private InputDeck keys;
-    private View keyboardButton;
+    private View keyboardButton,phoneButton;
     boolean available(){return app.target!=null&&!app.target.isEmpty();}
     private boolean canControl(){return app.inputEnabled&&app.pointerPad&&!app.frame.isEmpty();}
     private LinearLayout buttons,bubble,actions;
@@ -24,10 +24,11 @@ final class Fullscreen {
         if(!active()||app.voiceDock.recording()||app.sky.active)return;
         menu=new PopupMenu(app,more);
         Menu items=menu.getMenu();
+        items.add(0,2,0,"画质    "+app.activeQuality());
         items.add(0,6,0,direct()?"切换为触摸板":"切换为直接触控").setEnabled(canControl());
         if(app.getPreferences(0).getBoolean("loupe",false))items.add(0,5,0,"局部放大");
         items.add(0,1,0,"文件传输");
-        items.add(0,2,1,"手机输入法").setEnabled(canControl());
+
         if(app.sky.available())items.add(0,3,2,app.sky.title()).setEnabled(canControl());
         items.add(0,4,3,app.speaker.enabled()?"关闭电脑声音":"收听电脑声音");
         menu.setOnMenuItemClickListener(item->{
@@ -38,7 +39,7 @@ final class Fullscreen {
                     center.end();touch.cancel();pointer.stop();
                     tablet=!tablet;
                     app.getPreferences(0).edit().putBoolean("fullscreen.direct",tablet).apply();
-                    app.display.fit();updateControls();
+                    app.display.fit();updateControls();place();
                     app.temporaryNote(tablet?"点按画面，长按拖动。横屏可用侧边鼠标":"滑动移动指针，双指滚动");
                     break;
                 case 5:
@@ -48,7 +49,7 @@ final class Fullscreen {
                     app.temporaryNote("在画面上按住滑动查看，松手结束");
                     break;
                 case 1:app.files();break;
-                case 2:if(keys!=null)closeKeys();app.stage.editOnPhone();voiceChanged();break;
+                case 2:app.showQuality(null);break;
                 case 3:app.sky.toggle(more);break;
                 case 4:app.speaker.toggle();break;
             }
@@ -128,6 +129,12 @@ final class Fullscreen {
     }
     private int homePadWidth,homePadHeight;
     void rememberPad(int width,int height){homePadWidth=width;homePadHeight=height;}
+    int sideRail(int w,int h){
+        return direct()&&w>h&&w>=app.dp(360) ? Math.min((w-app.dp(224))/2,Math.min(app.dp(118),Math.max(app.dp(76),Math.round(w*.115f)))):0;
+    }
+    private int dockMargin(int w,int h,int dw){
+        return Math.min(sideRail(w,h),Math.max(0,(w-dw)/2-app.dp(10)));
+    }
     void fitPointer(){if(pointer!=null)pointer.position();}
     void cancelInput(){
         touch.cancel();
@@ -142,7 +149,7 @@ final class Fullscreen {
         boolean enabled=canControl();
         int visibility=enabled?View.VISIBLE:View.GONE;
         if(keyboardButton.getVisibility()!=visibility){
-            keyboardButton.setVisibility(visibility);
+            keyboardButton.setVisibility(visibility);phoneButton.setVisibility(visibility);
             microphone.setVisibility(visibility);
             if(!enabled){
                 if(keys!=null)toggleKeys();
@@ -181,7 +188,8 @@ final class Fullscreen {
                         dockX=originalX;dockY=originalY;place();return true;
                     case MotionEvent.ACTION_MOVE:
                     case MotionEvent.ACTION_UP:
-                        dockX=FloatingPlacement.fraction(e.getRawX()-offsetX,overlay.getWidth(),buttons.getWidth(),app.dp(10));
+                        int gap=dockMargin(overlay.getWidth(),overlay.getHeight(),buttons.getWidth());
+                        dockX=FloatingPlacement.fraction(e.getRawX()-offsetX,overlay.getWidth(),buttons.getWidth(),app.dp(10)+gap);
                         dockY=FloatingPlacement.fraction(e.getRawY()-offsetY,overlay.getHeight(),buttons.getHeight(),app.dp(10));
                         place();
                         if(e.getActionMasked()==MotionEvent.ACTION_UP)
@@ -243,16 +251,26 @@ final class Fullscreen {
             TextView view=app.text(title,14);
             view.setGravity(Gravity.CENTER);view.setSingleLine(true);
             view.setAutoSizeTextTypeUniformWithConfiguration(11,14,1,android.util.TypedValue.COMPLEX_UNIT_DIP);
-            view.setTextColor(0xfff7f6f2);
-            android.graphics.drawable.GradientDrawable shape=app.rounded(0xff252527,23);
+            view.setTextColor(Color.WHITE);
+            view.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
+            android.graphics.drawable.Drawable mouse=app.getDrawable(app.drawableId("side_mouse")).mutate();
+            if(command.equals("secondary")){
+                mouse.setAutoMirrored(true);
+                view.setLayoutDirection(View.LAYOUT_DIRECTION_RTL);
+            }
+            view.setCompoundDrawablesWithIntrinsicBounds(null,mouse,null,null);
+            view.setCompoundDrawablePadding(app.dp(3));
+            android.graphics.drawable.GradientDrawable shape=app.rounded(0xff252527,17);
+            shape.setColors(new int[]{0xff323232,0xff1b1b1b});
             shape.setStroke(app.dp(1),0x40ffffff);
             view.setBackground(new android.graphics.drawable.RippleDrawable(
-                    android.content.res.ColorStateList.valueOf(0x66ffffff),shape,null));
+                    android.content.res.ColorStateList.valueOf(0x553adcca),shape,null));
             view.setContentDescription("鼠标"+title);
             view.setOnClickListener(v->{
                 if(allowed()&&!holding()&&epoch==app.generation)app.gesture("padRelative",command,0d,0d);
             });
             view.setOnTouchListener((v,e)->{
+                if(command.equals("secondary")&&!app.rightDrag&&v!=pressedKey)return false;
                 int a=e.getActionMasked();
                 if(a==MotionEvent.ACTION_DOWN&&allowed()&&epoch==app.generation&&!holding()&&!touch.tracking){
                     pressedKey=v;v.setPressed(true);pad.removeCallbacks(pad);
@@ -280,14 +298,14 @@ final class Fullscreen {
             if(w<=0||h<=0||app.display==null||buttons==null)return;
             android.graphics.RectF img=app.display.image;
             float density=getResources().getDisplayMetrics().density;
-            int padWidth=LandscapePointer.width(img.left,120,density);
-            int width=LandscapePointer.width(w-img.right,96,density);
+            int rail=sideRail(w,h);
+            int padWidth=LandscapePointer.width(Math.min(rail,img.left),120,density);
+            int width=LandscapePointer.width(Math.min(rail,w-img.right),120,density);
             if(!allowed()||app.display.zoomed()||w<=h||img.left>=img.right||h<app.dp(160)||padWidth==0||width==0){
                 stop();setVisibility(INVISIBLE);return;
             }
-            int inset=app.dp(8),gap=app.dp(10),keyHeight=app.dp(64);
-            int height=Math.min(app.dp(176),h-2*inset);
-            int padX=Math.round((img.left-padWidth)/2),keyX=Math.round((w+img.right-width)/2);
+            int inset=app.dp(4),gap=app.dp(8),height=h-2*inset,keyHeight=(height-gap)/2;
+            int padX=(rail-padWidth)/2,keyX=w-(rail+width)/2;
             int dl=Math.round(buttons.getX()),dt=Math.round(buttons.getY());
             int dr=dl+buttons.getWidth(),db=dt+buttons.getHeight();
             int sy=LandscapePointer.top(padX,padWidth,height,h,inset,dl,dt,dr,db);
@@ -300,7 +318,7 @@ final class Fullscreen {
                 keyHeight=app.dp(48);
                 ky=LandscapePointer.top(keyX,width,keyHeight*2+gap,h,inset,dl,dt,dr,db);
             }
-            if(sy<app.dp(60)||ky<app.dp(60)){stop();setVisibility(INVISIBLE);return;}
+            if(sy<0||ky<0){stop();setVisibility(INVISIBLE);return;}
             if(pad.getWidth()!=padWidth||pad.getHeight()!=height||pad.getLeft()!=padX||pad.getTop()!=sy)stop();
             slot(pad,padX,sy,padWidth,height);
             slot(left,keyX,ky,width,keyHeight);
@@ -366,10 +384,16 @@ final class Fullscreen {
                 canvas.drawRoundRect(b,b,w-b,h-b,radius,radius,ink);
                 ink.setStyle(android.graphics.Paint.Style.FILL);
                 if(!state.active()){
+                    ink.setColor(0x59ffffff);
+                    if(h>=app.dp(136))for(int i=-2;i<=2;i++)for(int j=0;j<3;j++){
+                        float x=w/2f+app.dp(7)*i,y=app.dp(15+7*j);
+                        canvas.drawCircle(x,y,app.dp(1),ink);
+                        canvas.drawCircle(x,h-y,app.dp(1),ink);
+                    }
                     int half=app.dp(13),cy=h/2-app.dp(10);
                     hand.setBounds(w/2-half,cy-half,w/2+half,cy+half);hand.draw(canvas);
-                    ink.setColor(0xffc3c2bf);
-                    canvas.drawText("长按拖动",w*.5f,cy+app.dp(32),ink);
+                    ink.setColor(Color.WHITE);
+                    canvas.drawText("触摸板",w*.5f,cy+app.dp(32),ink);
                 }else{
                     int r=app.dp(10);
                     ink.setColor(state.dragging()?0xfff8f7f3:0x80f8f7f3);
@@ -416,7 +440,7 @@ final class Fullscreen {
         VoiceDock voice=app.voiceDock;
         boolean busy=voice.recording();
         if(busy&&keys!=null)closeKeys();
-        keyboardButton.setEnabled(!busy);more.setEnabled(!busy);
+        keyboardButton.setEnabled(!busy);phoneButton.setEnabled(!busy);more.setEnabled(!busy);
         String text=voice.preview();
         boolean visible=canControl()&&!skyMode&&keys==null&&(busy||!text.isEmpty());
         bubble.setVisibility(visible?View.VISIBLE:View.GONE);
@@ -438,7 +462,8 @@ final class Fullscreen {
     }
     private void place(){
         int w=overlay.getWidth(),h=overlay.getHeight(),dw=buttons.getWidth(),dh=buttons.getHeight();
-        FloatingPlacement dock=FloatingPlacement.dock(dockX,dockY,w,h,dw,dh,app.dp(10));
+        int side=dockMargin(w,h,dw);
+        FloatingPlacement dock=FloatingPlacement.dock(dockX,dockY,w,h,dw,dh,app.dp(10),side);
         buttons.setX(dock.x);buttons.setY(dock.y);
         fitPointer();
         View panel=keys!=null?keys:bubble;
@@ -554,7 +579,18 @@ final class Fullscreen {
         buttons.setBackground(glass(29));buttons.setElevation(app.dp(6));
         int inset=app.dp(5);buttons.setPadding(inset,inset,inset,inset);
         buttons.addView(handle(),app.dp(36),app.dp(48));
-        keyboardButton=app.iconButton(buttons,"keys","虚拟键盘",this::toggleKeys);
+        phoneButton=app.iconButton(buttons,"keys","手机输入法",()->{
+            if(!canControl()||app.voiceDock.recording())return;
+            app.haptic(buttons,HapticFeedbackConstants.CLOCK_TICK);
+            if(keys!=null)closeKeys();
+            app.stage.editOnPhone();voiceChanged();
+        });
+        TextView shortcuts=app.text(app.windowsHost?"Ctrl":"⌘",app.windowsHost?14:22);
+        shortcuts.setGravity(Gravity.CENTER);
+        shortcuts.setContentDescription("电脑快捷键");
+        shortcuts.setOnClickListener(v->{app.haptic(v,HapticFeedbackConstants.CLOCK_TICK);toggleKeys();});
+        buttons.addView(shortcuts,app.dp(44),app.dp(48));
+        keyboardButton=shortcuts;
         app.iconButton(buttons,"collapse_view","退出全屏",this::exit);
         more=app.text("•••",16);more.setContentDescription("更多操作");
         more.setOnClickListener(v->showMore());buttons.addView(more,app.dp(42),app.dp(48));speakerChanged();
@@ -592,6 +628,7 @@ final class Fullscreen {
     private void toggleKeys(){
         if(keys!=null){closeKeys();voiceChanged();return;}
         if(!canControl()||app.voiceDock.recording())return;
+        if(app.stage.editing())app.stage.dismissPhone();
         keys=new InputDeck(app,app.windowsHost,(kind,args)->{if(canControl())app.gesture(kind,args);},false);
         keys.setBackground(glass(22));keys.setClickable(true);
         overlay.addView(keys,new FrameLayout.LayoutParams(-2,-2,Gravity.LEFT|Gravity.TOP));
@@ -614,7 +651,7 @@ final class Fullscreen {
         if(keys!=null)closeKeys();
         if(app.voiceDock.recording())app.voiceDock.cancelRecording();
         app.sky.stop();
-        app.stage.fullscreen(null);overlay=null;keyboardButton=null;microphone=null;
+        app.stage.fullscreen(null);overlay=null;phoneButton=keyboardButton=null;microphone=null;
         buttons=bubble=actions=null;more=preview=hint=send=null;scroll=null;
         if(app.watching()&&!app.sky.enabled&&!app.keyboard)app.dock();
         for(int i=0;i<app.root.getChildCount();i++)app.root.getChildAt(i).setVisibility(View.VISIBLE);

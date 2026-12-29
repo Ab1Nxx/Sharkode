@@ -7,16 +7,19 @@ import VisionKit
 import AVFoundation
 
 struct Scanner: UIViewControllerRepresentable {
+    var relayCode = false
     let failed: (String) -> Void
     let found: (String) -> Void
-    func makeCoordinator() -> Coordinator { Coordinator(found) }
+    func makeCoordinator() -> Coordinator { Coordinator(found, relayCode) }
     class Coordinator: NSObject, DataScannerViewControllerDelegate {
         let found: (String) -> Void
         var scanned = false
-        init(_ found: @escaping (String) -> Void) { self.found = found }
+        let relayCode: Bool
+        init(_ found: @escaping (String) -> Void, _ relayCode: Bool) { self.found = found; self.relayCode = relayCode }
         func dataScanner(_ scanner: DataScannerViewController, didAdd items: [RecognizedItem], allItems: [RecognizedItem]) {
             for case let .barcode(code) in items {
-                if !scanned, let value = code.payloadStringValue, (try? Pairing(link: value)) != nil {
+                if !scanned, let value = code.payloadStringValue,
+                   relayCode ? value.range(of:"^sharkode-relay:[a-f0-9]{24}$",options:.regularExpression) != nil : (try? Pairing(link: value)) != nil {
                     scanned = true
                     scanner.stopScanning()
                     found(value)
@@ -322,6 +325,8 @@ struct PhoneSettings: View {
     @State private var legacyLink = false
     @State private var signOutError: String?
     @State private var renew = false
+    @AppStorage("fullscreen.direct") private var directTouch=false
+    @AppStorage("preview.loupe") private var useLoupe=false
     @AppStorage("fullscreenLandscape") private var fullscreenLandscape = true
     @AppStorage("watchIsland") private var watchIsland = true
     @AppStorage("deliveryActivity") private var island = true
@@ -343,7 +348,7 @@ struct PhoneSettings: View {
     @AppStorage("voiceLight") private var voiceLight = true
     @AppStorage("screenWaveEnabled") private var screenWaveEnabled = false
 
-    private enum ConnectionDetail { case tailnet, directAddress }
+    private enum ConnectionDetail { case tailnet, directAddress, privateRelay }
     @State private var connectionDetail: ConnectionDetail = .tailnet
     @State private var showingConnectionDetail = false
 
@@ -356,6 +361,7 @@ struct PhoneSettings: View {
             switch selected {
             case .tailnet: TailnetSettings(model:model)
             case .directAddress: DirectAddressSettings(model:model)
+            case .privateRelay: PrivateRelaySettings(model:model)
             }
         }.tint(.primary)
         #else
@@ -421,6 +427,8 @@ struct PhoneSettings: View {
                          }
                     }
                     Section(locale.interfaceText("全屏")) {
+                        Toggle(isOn:$directTouch) { Label(locale.interfaceText("全屏直接触控"),systemImage:"hand.tap") }.accessibilityIdentifier("fullscreen-direct")
+                        Toggle(isOn:$useLoupe) { Label(locale.interfaceText("长按局部放大"),systemImage:"plus.magnifyingglass") }.accessibilityIdentifier("preview-loupe")
                         Toggle(isOn:$fullscreenLandscape) { Label(locale.interfaceText("全屏自动横屏"),systemImage:"rectangle.landscape.rotate") }.accessibilityIdentifier("fullscreen-landscape")
                     }
                     Section(locale.interfaceText("动效与反馈")) {
@@ -483,6 +491,16 @@ struct PhoneSettings: View {
                         }
                         .buttonStyle(SettingsPress()).listRowInsets(EdgeInsets())
                         .accessibilityIdentifier("direct-address-settings")
+                        Button {
+                            connectionDetail = .privateRelay
+                            showingConnectionDetail = true
+                        } label: {
+                            HStack {
+                                Label("私有中转",systemImage:"server.rack")
+                                Spacer()
+                                Image(systemName:"chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            }.settingsRow()
+                        }.buttonStyle(SettingsPress()).listRowInsets(EdgeInsets())
                         #endif
                     }
                 }
