@@ -12,7 +12,7 @@ type extraDesktop struct {
 	scans, reads int
 }
 
-func (d *extraDesktop) windows() []windowTarget {
+func (d *extraDesktop) windows(windowListMode) []windowTarget {
 	d.scans++
 	return []windowTarget{{ID: "10/a", Title: "Chat", App: "Antigravity IDE"}, {ID: "11/b", Title: "private", App: "notepad"}}
 }

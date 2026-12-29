@@ -449,6 +449,20 @@ func localPanel(cloud *profile, h *host) (string, error) {
 				revision++
 				http.Redirect(w, r, path+"?page=settings#connection", http.StatusSeeOther)
 				return
+			case smartWindowFilter:
+				value := r.PostFormValue("enabled")
+				if value != "true" && value != "false" {
+					http.Error(w, "invalid enabled", http.StatusBadRequest)
+					return
+				}
+				next := value == "true"
+				if _, err := panelSwitch(smartWindowFilter, &next); err != nil {
+					http.Error(w, panelText(language, "无法保存设置"), http.StatusInternalServerError)
+					return
+				}
+				revision++
+				http.Redirect(w, r, path+"?page=settings", http.StatusSeeOther)
+				return
 			case "keep-running":
 				next := r.PostFormValue("enabled") == "true"
 				if _, err := keepRunningSetting(&next); err != nil {
@@ -678,8 +692,9 @@ func localPanel(cloud *profile, h *host) (string, error) {
 			Version                                                                                                                                                                                 string
 			Lid                                                                                                                                                                                     string
 			Pilot                                                                                                                                                                                   pilotView
+			SmartWindowFilter                                                                                                                                                                       bool
 		}{
-			panelText(language, label), tone, language, panelLanguages, view, selected, base64.StdEncoding.EncodeToString(brandMark), base64.StdEncoding.EncodeToString(wordmark), user, path + "/ocean", path + "/watch.js", problem, h.name, codeID, wakeMode, revision, h.privacySettings(), privacyExitKeys, sharingPreference("canvas-allowed"), sharingPreference(canvasExtra), sharingPreference(canvasClaude), sharingPreference(canvasHistory), sharingPreference(canvasACP), sharingPreference(canvasACPWrite), allowed && view == "" && canvasConsentPending(), h.sky.enabled(), temporaryMapping, initialMapping, allowed, animation, keepRunning, view == "settings" && autoStartEnabled(), localReleaseLabel(), activeLidLabel(view), h.sky.pilot.view(cloud),
+			panelText(language, label), tone, language, panelLanguages, view, selected, base64.StdEncoding.EncodeToString(brandMark), base64.StdEncoding.EncodeToString(wordmark), user, path + "/ocean", path + "/watch.js", problem, h.name, codeID, wakeMode, revision, h.privacySettings(), privacyExitKeys, sharingPreference("canvas-allowed"), sharingPreference(canvasExtra), sharingPreference(canvasClaude), sharingPreference(canvasHistory), sharingPreference(canvasACP), sharingPreference(canvasACPWrite), allowed && view == "" && canvasConsentPending(), h.sky.enabled(), temporaryMapping, initialMapping, allowed, animation, keepRunning, view == "settings" && autoStartEnabled(), localReleaseLabel(), activeLidLabel(view), h.sky.pilot.view(cloud), view == "settings" && pickerMode() == smartWindows,
 		})
 		if err != nil {
 			http.Error(w, "无法显示 Sharkode 界面，请关闭并重新打开应用。", 500)

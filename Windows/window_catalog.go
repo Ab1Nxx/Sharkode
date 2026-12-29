@@ -2,18 +2,38 @@ package main
 
 import "strings"
 
+type windowListMode uint8
+
+const (
+	// Canvas, Pilot and direct activation keep the original discovery rules.
+	allWindows windowListMode = iota
+	basicWindows
+	smartWindows
+)
+
 // Discovery can include minimized windows. Capture and input still require
 // a fresh, visible, non-minimized windowGeometry for the same PID and HWND.
 type catalogWindow struct {
-	visible, minimized, bounds, owned, large, cloaked bool
-	ownerUnknown                                      bool
-	style, extended                                   uint32
-	title, class                                      string
+	visible, minimized, bounds, owned, large bool
+	cloaked, ownerUnknown, hasChild          bool
+	style, extended                          uint32
+	title, class                             string
 }
 
-func (w catalogWindow) selectable() bool {
-	if !w.visible || w.cloaked || (!w.minimized && !w.bounds) {
+func (w catalogWindow) selectable(mode windowListMode) bool {
+	if !w.visible || (!w.minimized && !w.bounds) {
 		return false
+	}
+	titled := strings.TrimSpace(w.title) != ""
+	if titled && mode == allWindows {
+		return true
+	}
+	switch w.class {
+	case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd":
+		return false
+	}
+	if titled && (mode != smartWindows || w.minimized) {
+		return true
 	}
 	const (
 		tool       = 0x80
@@ -23,18 +43,17 @@ func (w catalogWindow) selectable() bool {
 		caption    = 0x00c00000
 		thickFrame = 0x40000
 	)
-	if w.extended&noActivate != 0 || w.style&child != 0 {
+	if (mode == smartWindows && !w.minimized && w.cloaked) || w.extended&noActivate != 0 || w.style&child != 0 {
 		return false
 	}
 	switch w.class {
-	case "Progman", "WorkerW", "Shell_TrayWnd", "Shell_SecondaryTrayWnd", "#32768", "tooltips_class32":
+	case "#32768", "tooltips_class32":
 		return false
 	}
-	titled := strings.TrimSpace(w.title) != ""
-	// Keep owned tool dialogs, including modal prompts. Err on the side of
-	// keeping a dialog if Windows could not determine its owner.
 	if w.extended&tool != 0 {
-		return titled && w.class == "#32770" && (w.owned || w.ownerUnknown)
+		// Keep owned dialogs and standalone dialogs with controls. If the
+		// owner cannot be determined, avoid hiding a possible modal prompt.
+		return titled && w.class == "#32770" && (w.owned || w.ownerUnknown || w.hasChild)
 	}
 	if titled {
 		return true

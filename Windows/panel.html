@@ -141,7 +141,9 @@ main:has(.preferences) header .wordmark{width:106px}
 <div class="preference-group">
 <form method="post" class="preference"><label><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21.5 12a9.5 9.5 0 1 1-19 0 9.5 9.5 0 1 1 19 0M3 12h18M12 2.5C6.5 6 6.5 18 12 21.5 17.5 18 17.5 6 12 2.5"/></svg><span>{{tr $.Language "语言"}}</span></span> <select name="language">{{range .Languages}}<option lang="{{.Code}}" value="{{.Code}}" {{if eq $.Language .Code}}selected{{end}}>{{.Name}}</option>{{end}}</select></label> <button name="action" value="language">{{tr $.Language "应用"}}</button></form>
 <form method="post" class="preference"><button class="access" role="switch" aria-checked="{{.Animation}}" name="action" value="animation"><span class="setting-label"><img src="data:image/png;base64,{{$.Mark}}" alt=""><span>{{tr $.Language "鲨鱼动画"}}</span></span><span class="switch" aria-hidden="true"></span></button></form>
+<form method="post" class="preference"><input type="hidden" name="enabled" value="{{if .SmartWindowFilter}}false{{else}}true{{end}}"><button class="access" role="switch" aria-checked="{{.SmartWindowFilter}}" name="action" value="smart-window-filter"><span class="setting-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18l-7 9v6l-4 2v-8Z"/></svg><span>{{tr $.Language "智能过滤辅助窗口"}}</span></span><span class="switch" aria-hidden="true"></span></button></form>
 </div>
+<p>{{tr $.Language "窗口列表默认隐藏桌面和任务栏。开启后还会隐藏部分辅助窗口。请在手机上刷新列表。"}}</p>
 </section>
 <section class="voice">
 {{if and .User .Allowed}}

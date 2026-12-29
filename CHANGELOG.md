@@ -2,7 +2,7 @@
 
 ## 未发布
 
-- Windows 窗口列表隐藏桌面、任务栏、系统隐藏窗口及辅助工具窗。带工具窗口标记的标准对话框仅在确认无所属窗口时隐藏（[#71](https://github.com/challmy/Sharkode/issues/71)）。
+- Windows 手机选窗列表默认隐藏桌面和任务栏。电脑端新增「智能过滤辅助窗口」开关，默认关闭（[#71](https://github.com/challmy/Sharkode/issues/71)）。
 - Windows Canvas 在开启本机「共享其他 AI 窗口与摘要」和「共享 Antigravity 与 CLI 对话正文（只读）」后，补充显示 Codex 本机落盘会话（含已归档会话）的只读历史：在线会话自动去重，离线或服务未启动时也可查看，支持分页、增量读取、时间线搜索与常见凭据脱敏，不共享子代理和内部上下文，续聊仍需使用在线 Codex 会话。
 - 将 `CloudAccount.client` 的每主机最大 HTTP 连接数从默认值提升至 24，避免并发 `/pull` 槽位在 HTTP/1.1 环境下阻塞 `/reply` 与状态请求，并为 `SignalGate.accept` 补充非有限时间戳校验。
 - 修复 Mac `ReadingStream` 停流时 `VTCompressionSession` 与编码回调、码率属性更新的并发销毁竞态，并在取消打开中的流时补全 `stop()` 清理。

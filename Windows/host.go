@@ -31,7 +31,7 @@ type windowTarget struct {
 	Title               string `json:"title"`
 }
 type desktop interface {
-	windows() []windowTarget
+	windows(windowListMode) []windowTarget
 	captureWindow(string) ([]byte, screenContext, string, error)
 	capture() ([]byte, screenContext, string, error)
 	control(map[string]json.RawMessage, screenContext) error
@@ -119,7 +119,7 @@ func (h *host) process(req map[string]json.RawMessage) object {
 	case req["windows"] != nil:
 		state := h.privacyState()
 		info := state["state"].(object)["_0"].(object)
-		info["windows"] = h.desktop.windows()
+		info["windows"] = h.desktop.windows(pickerMode())
 		return state
 	case req["revealWindow"] != nil:
 		var p struct {

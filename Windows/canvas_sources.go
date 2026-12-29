@@ -42,7 +42,7 @@ func (c *canvasClient) discoverExtra(d desktop, page object) []object {
 		return nil
 	}
 	live := []object{}
-	for _, w := range d.windows() {
+	for _, w := range d.windows(allWindows) {
 		if w.ID == "" || w.Title == "" || !canvasApp(w.App) {
 			continue
 		}

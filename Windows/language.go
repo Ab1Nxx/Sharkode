@@ -109,6 +109,16 @@ func sharkAnimationSetting(value *bool) (bool, error) {
 func keepRunningSetting(value *bool) (bool, error) {
 	return panelSwitch("keep-running", value)
 }
+
+const smartWindowFilter = "smart-window-filter"
+
+func pickerMode() windowListMode {
+	if enabled, err := panelSwitch(smartWindowFilter, nil); err == nil && enabled {
+		return smartWindows
+	}
+	return basicWindows
+}
+
 func panelSwitch(name string, value *bool) (bool, error) {
 	path, e := languageFile()
 	if e != nil {
@@ -118,7 +128,7 @@ func panelSwitch(name string, value *bool) (bool, error) {
 	if value == nil {
 		b, e := os.ReadFile(path)
 		if os.IsNotExist(e) {
-			if name == canvasExtra || name == canvasACPWrite || name == canvasACP || name == canvasClaude || name == canvasHistory {
+			if name == canvasExtra || name == canvasACPWrite || name == canvasACP || name == canvasClaude || name == canvasHistory || name == smartWindowFilter {
 				return false, nil
 			}
 			// Only a missing setting inherits the default.

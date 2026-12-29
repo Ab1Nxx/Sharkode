@@ -99,11 +99,12 @@ func windowPath(hwnd uintptr) string {
 }
 
 type catalog struct {
+	mode    windowListMode
 	entries []windowTarget
 	icons   map[string][]byte
 }
 
-func describeWindow(hwnd uintptr) catalogWindow {
+func describeWindow(hwnd uintptr, mode windowListMode) catalogWindow {
 	visible, _, _ := user.NewProc("IsWindowVisible").Call(hwnd)
 	if visible == 0 {
 		return catalogWindow{}
@@ -112,26 +113,33 @@ func describeWindow(hwnd uintptr) catalogWindow {
 	var r rect
 	ok, _, _ := user.NewProc("GetWindowRect").Call(hwnd, uintptr(unsafe.Pointer(&r)))
 	w := catalogWindow{visible: true, minimized: minimized != 0, bounds: ok != 0 && r.right > r.left && r.bottom > r.top, title: titleOf(hwnd)}
-	// Titled windows can also be shell surfaces, tool palettes or overlays.
+	untitled := strings.TrimSpace(w.title) == ""
+	if !untitled && mode == allWindows {
+		return w
+	}
 	var class [256]uint16
 	user.NewProc("GetClassNameW").Call(hwnd, uintptr(unsafe.Pointer(&class[0])), uintptr(len(class)))
 	w.class = syscall.UTF16ToString(class[:])
+	if !untitled && (mode != smartWindows || w.minimized) {
+		return w
+	}
 	style, _, _ := user.NewProc("GetWindowLongW").Call(hwnd, 0xfffffff0)
 	extended, _, _ := user.NewProc("GetWindowLongW").Call(hwnd, 0xffffffec)
 	w.style, w.extended = uint32(style), uint32(extended)
-	if !w.minimized {
+	if mode == smartWindows && !w.minimized {
 		var cloaked uint32
 		if err := windows.DwmGetWindowAttribute(windows.HWND(hwnd), windows.DWMWA_CLOAKED, unsafe.Pointer(&cloaked), uint32(unsafe.Sizeof(cloaked))); err == nil {
 			w.cloaked = cloaked != 0
 		}
 	}
-	untitled := strings.TrimSpace(w.title) == ""
-	if untitled || w.class == "#32770" {
+	if untitled || (w.class == "#32770" && w.extended&0x80 != 0) {
 		owner, _, err := user.NewProc("GetWindow").Call(hwnd, 4) // GW_OWNER
 		w.owned = owner != 0
 		if !w.owned && !untitled {
 			valid, _, _ := user.NewProc("IsWindow").Call(hwnd)
 			w.ownerUnknown = err != syscall.Errno(0) || valid == 0
+			child, _, childErr := user.NewProc("GetWindow").Call(hwnd, 5) // GW_CHILD
+			w.hasChild = child != 0 || childErr != syscall.Errno(0)
 		}
 	}
 	if untitled {
@@ -142,8 +150,8 @@ func describeWindow(hwnd uintptr) catalogWindow {
 
 var enumerate = syscall.NewCallback(func(hwnd, param uintptr) uintptr {
 	list := (*catalog)(unsafe.Pointer(param))
-	w := describeWindow(hwnd)
-	if !w.selectable() {
+	w := describeWindow(hwnd, list.mode)
+	if !w.selectable(list.mode) {
 		return 1
 	}
 	id := windowID(hwnd)
@@ -176,8 +184,8 @@ var enumerate = syscall.NewCallback(func(hwnd, param uintptr) uintptr {
 	return 1
 })
 
-func (*winDesktop) windows() []windowTarget {
-	list := catalog{entries: []windowTarget{}, icons: make(map[string][]byte)}
+func (*winDesktop) windows(mode windowListMode) []windowTarget {
+	list := catalog{mode: mode, entries: []windowTarget{}, icons: make(map[string][]byte)}
 	user.NewProc("EnumWindows").Call(enumerate, uintptr(unsafe.Pointer(&list)))
 	var screens []windowTarget
 	for _, m := range monitors() {
@@ -201,8 +209,8 @@ func (d *winDesktop) reveal(id string) error {
 		return errors.New("窗口标识无效。")
 	}
 	hwnd := uintptr(v)
-	w := describeWindow(hwnd)
-	if !w.selectable() || windowID(hwnd) != id {
+	w := describeWindow(hwnd, allWindows)
+	if !w.selectable(allWindows) || windowID(hwnd) != id {
 		return errors.New("目标窗口不可用，请刷新窗口列表。")
 	}
 	if w.minimized {
