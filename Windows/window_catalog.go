@@ -15,7 +15,7 @@ const (
 // a fresh, visible, non-minimized windowGeometry for the same PID and HWND.
 type catalogWindow struct {
 	visible, minimized, bounds, owned, large bool
-	cloaked, ownerUnknown, hasChild          bool
+	cloaked                                  bool
 	style, extended                          uint32
 	title, class                             string
 }
@@ -50,13 +50,12 @@ func (w catalogWindow) selectable(mode windowListMode) bool {
 	case "#32768", "tooltips_class32":
 		return false
 	}
-	if w.extended&tool != 0 {
-		// Keep owned dialogs and standalone dialogs with controls. If the
-		// owner cannot be determined, avoid hiding a possible modal prompt.
-		return titled && w.class == "#32770" && (w.owned || w.ownerUnknown || w.hasChild)
-	}
+	// An interactive standard dialog can also carry WS_EX_TOOLWINDOW.
 	if titled {
-		return true
+		return w.class == "#32770" || w.extended&tool == 0
+	}
+	if w.extended&tool != 0 {
+		return false
 	}
 	// Untitled top-level apps may draw their own frame.
 	return w.extended&appWindow != 0 || !w.owned && (w.style&caption == caption || w.style&thickFrame != 0 || w.large && w.style&0x80000000 != 0)

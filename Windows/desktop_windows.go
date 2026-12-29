@@ -132,17 +132,9 @@ func describeWindow(hwnd uintptr, mode windowListMode) catalogWindow {
 			w.cloaked = cloaked != 0
 		}
 	}
-	if untitled || (w.class == "#32770" && w.extended&0x80 != 0) {
-		owner, _, err := user.NewProc("GetWindow").Call(hwnd, 4) // GW_OWNER
-		w.owned = owner != 0
-		if !w.owned && !untitled {
-			valid, _, _ := user.NewProc("IsWindow").Call(hwnd)
-			w.ownerUnknown = err != syscall.Errno(0) || valid == 0
-			child, _, childErr := user.NewProc("GetWindow").Call(hwnd, 5) // GW_CHILD
-			w.hasChild = child != 0 || childErr != syscall.Errno(0)
-		}
-	}
 	if untitled {
+		owner, _, _ := user.NewProc("GetWindow").Call(hwnd, 4) // GW_OWNER
+		w.owned = owner != 0
 		w.large = r.right-r.left >= 240 && r.bottom-r.top >= 120
 	}
 	return w
